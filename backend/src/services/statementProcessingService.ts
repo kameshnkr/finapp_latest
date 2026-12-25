@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import fs from "fs";
 import { unlinkSync } from "fs";
 import { PDFDocument } from "pdf-lib";
@@ -10,46 +9,64 @@ import * as txRepo from "../repositories/transactionRepository.js";
 import type { StatementDraftItem } from "../repositories/transactionRepository.js";
 import type { Direction } from "../types/domain.js";
 import { callLlm, ACTIVE_PROVIDER } from "./llmService.js";
+import type { PdfAccess } from "./statementPdfAccessService.js";
+import { assignFingerprints, saveStatementRows, splitNewAndExisting } from "./statementDedupService.js";
+import {
+  issueScore,
+  pagesToRetry,
+  parseMoney,
+  verifyStatement,
+  type ExtractedTransaction,
+  type PageExtraction,
+} from "./statementVerification.js";
 import { parseAxisBankPage, isAxisBankPage } from "./parsers/axisBankParser.js";
 
 // ── Per-page extraction prompt ────────────────────────────────────────────────
 
-function buildPagePrompt(pageNum: number, totalPages: number, pageText: string): string {
+function buildPagePrompt(
+  pageNum: number,
+  totalPages: number,
+  pageText: string,
+  isRetry: boolean
+): string {
   return `You are a bank statement parser. Extract all transactions from page ${pageNum} of ${totalPages} of a bank statement.
-
-The text below was extracted from a PDF page. Column headers may be absent on this page — they sometimes only appear on the first page. Infer the structure (date, description, amount, debit/credit) from the data patterns.
+${isRetry ? "\nA previous reading of this page did not add up: a row was missing, repeated, or had a wrong amount, type or balance. Read every row again carefully.\n" : ""}
+The text below was extracted from a PDF page. Column headers may be absent on this page — they sometimes only appear on the first page. Infer the structure (date, narration, reference, amount, debit/credit, balance) from the data patterns.
+A row's narration often wraps onto the next line, AFTER the numeric columns of the row. That continuation belongs to the narration of the row above it.
 
 Return ONLY a single-line valid JSON object. No markdown, no code blocks, no explanation, no newlines anywhere in the output.
 
 Exact format:
-{"ob":<number or null>,"cb":<number or null>,"t":[["date","description","description_human_readable","amount","type"]]}
+{"ob":<string or null>,"cb":<string or null>,"tot":[debit_total,credit_total,debit_count,credit_count],"t":[["date","ref","amount","type","balance","narration","readable"]]}
 
 Field definitions:
-- ob: opening / brought-forward balance on this page as a number, or null if not shown
-- cb: closing / carried-forward balance on this page as a number, or null if not shown
-- t: array of transactions — each transaction is an inner array with exactly 5 elements in this fixed order:
-  [0] date              — YYYY-MM-DD string
-  [1] description       — raw description copied exactly as it appears in the statement
-  [2] description_human_readable — clean, user-friendly payee/merchant name (see rules below)
-  [3] amount            — positive number as a string, e.g. "450.00"
-  [4] type              — exactly "CREDIT" or "DEBIT"
+- ob: opening / brought-forward balance if printed on this page (including in a summary table), else null
+- cb: closing / carried-forward balance if printed on this page (including in a summary table), else null
+- tot: totals and counts printed for the WHOLE statement, each a string or null. Never use page subtotals and never calculate them.
+- t: array of transactions — each is an inner array with exactly 7 elements in this fixed order:
+  [0] date      — YYYY-MM-DD. If the row has two dates, use the transaction date (normally the first), never the value date
+  [1] ref       — cheque / reference number column copied exactly, "" if there is none
+  [2] amount    — the transaction amount as printed, e.g. "2,333.26"
+  [3] type      — exactly "CREDIT" or "DEBIT"
+  [4] balance   — the running balance printed on that row, including any Dr/Cr or minus sign, "" if not printed
+  [5] narration — the narration text only, WITHOUT the ref, value date, amount or balance
+  [6] readable  — clean, user-friendly payee/merchant name (see rules below)
 
 Rules:
 - CRITICAL: output must be a single line. Do NOT include any newline characters (\\n) anywhere.
-- CRITICAL: every inner transaction array must have exactly 5 elements. Never omit an element; use "" for unknown values.
-- amount must always be positive
+- CRITICAL: every inner transaction array must have exactly 7 elements. Never omit an element; use "" for unknown values.
+- CRITICAL: never calculate or guess a number. If it is not printed, use "" or null.
 - type must be exactly "CREDIT" or "DEBIT" — no other values
-- date must be YYYY-MM-DD format
-- description: copy the raw text exactly as it appears on the statement
-- description_human_readable: strip UPI transaction IDs, reference numbers, bank routing codes and numeric noise; keep only the meaningful payee name or transaction purpose the user can recognise.
+- readable: strip UPI transaction IDs, reference numbers, bank routing codes and numeric noise; keep only the meaningful payee name or transaction purpose the user can recognise.
   Examples:
     "upi/p2m/646765141499/meridian restaurant/upi/hdfc bank ltd" → "Meridian Restaurant"
     "NEFT/00394857283/RAMESH KUMAR SHARMA" → "Ramesh Kumar Sharma"
     "ATM WITHDRAWAL 00123 SECTOR 14 GURGAON" → "ATM Withdrawal - Sector 14 Gurgaon"
     "ACH CREDIT SALARY ACME CORP LTD" → "Salary - Acme Corp"
 - Preserve transaction order exactly as they appear top-to-bottom on this page
-- Include ALL transactions; do not skip any
-- If no transactions exist on this page use an empty array: {"ob":null,"cb":null,"t":[]}
+- Include ALL transactions, even ones that look identical; do not skip or merge any
+- Opening/closing balance lines are not transactions
+- If no transactions exist on this page use an empty array for t
 
 Page text:
 ---
@@ -57,56 +74,16 @@ ${pageText}
 ---`;
 }
 
-// ── LLM types (exported so parsers can reuse them) ────────────────────────────
-
-export type LlmTransaction = {
-  date: string;
-  description: string;
-  description_human_readable?: string;
-  amount: number;
-  type: string;
-};
-
-export type LlmPageResult = {
-  opening_balance: number | null;
-  closing_balance: number | null;
-  transactions: LlmTransaction[];
-};
-
 // ── Normalization helpers ─────────────────────────────────────────────────────
 
 function normalizeDescription(raw: string): string {
   return raw.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-function normalizeAmount(raw: number): string {
-  return Math.abs(raw).toFixed(2);
-}
-
-function normalizeDate(raw: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (!match) throw new Error(`Invalid date format from LLM: ${raw}`);
+function isValidDate(raw: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
   const d = new Date(`${raw}T00:00:00Z`);
-  if (isNaN(d.getTime())) throw new Error(`Invalid date value: ${raw}`);
-  return raw;
-}
-
-export function computeFingerprint(
-  accountId: bigint,
-  date: string,
-  amount: string,
-  description: string,
-  type: "CREDIT" | "DEBIT"
-): string {
-  // Normalize every field before hashing so minor whitespace/case differences
-  // in LLM output (e.g. "sri vegetables " vs "sri vegetables") don't produce
-  // different fingerprints for the same real transaction.
-  const normDate = date.trim();
-  const normAmount = amount.trim();
-  const normDesc = description.toLowerCase().replace(/\s+/g, "").trim();
-  const normType = type.trim().toUpperCase();
-  const raw = `${accountId}|${normDate}|${normAmount}|${normDesc}|${normType}`;
-  return createHash("sha256").update(raw).digest("hex");
+  return !isNaN(d.getTime()) && d.toISOString().startsWith(raw);
 }
 
 function stripJsonFences(text: string): string {
@@ -115,65 +92,102 @@ function stripJsonFences(text: string): string {
   return text.trim();
 }
 
+/** null = the row is unusable; "skip" = a zero-value line, not a transaction. */
+function parseLlmRow(row: unknown): ExtractedTransaction | "skip" | null {
+  if (!Array.isArray(row) || row.length !== 7) return null;
+  const text = (i: number) => String(row[i] ?? "").trim();
+
+  const date = text(0);
+  const amount = parseMoney(row[2]);
+  const type = text(3).toUpperCase();
+  if (amount === 0) return "skip";
+  if (!isValidDate(date) || amount === null || (type !== "CREDIT" && type !== "DEBIT")) return null;
+
+  // The reference is worth keeping for the user, but not for identifying the row.
+  const ref = text(1);
+  const narration = text(5);
+  return {
+    date,
+    description: ref && !narration.includes(ref) ? `${narration} ${ref}` : narration,
+    description_human_readable: text(6) || undefined,
+    amount: Math.abs(amount),
+    type,
+    balance: parseMoney(row[4]),
+  };
+}
+
 /** Parse the compact array-of-arrays JSON string returned by the LLM. */
-function parseLlmRawOutput(raw: string, pageNum: number, jobId: string): LlmPageResult {
+function parseLlmRawOutput(raw: string, pageNum: number, jobId: string): PageExtraction {
   console.log(
     `[statement][job:${jobId}] Page ${pageNum} [${ACTIVE_PROVIDER}] raw (${raw.length} chars):\n` +
       raw.slice(0, 2000) +
       (raw.length > 2000 ? `\n...(truncated)` : "")
   );
-  const cleaned = stripJsonFences(raw);
   try {
-    const parsed = JSON.parse(cleaned) as {
-      ob?: number | null;
-      cb?: number | null;
-      t?: unknown[][];
+    const parsed = JSON.parse(stripJsonFences(raw)) as {
+      ob?: unknown;
+      cb?: unknown;
+      tot?: unknown;
+      t?: unknown;
     };
-    const opening_balance = typeof parsed.ob === "number" ? parsed.ob : null;
-    const closing_balance = typeof parsed.cb === "number" ? parsed.cb : null;
-    const rows = Array.isArray(parsed.t) ? parsed.t : [];
-    const transactions: LlmTransaction[] = rows
-      .filter((row) => Array.isArray(row) && row.length >= 5)
-      .map((row) => ({
-        date:                       String(row[0] ?? "").trim(),
-        description:                String(row[1] ?? "").trim(),
-        description_human_readable: String(row[2] ?? "").trim() || undefined,
-        amount:                     parseFloat(String(row[3] ?? "0")) || 0,
-        type:                       String(row[4] ?? "").trim().toUpperCase(),
-      }));
+    if (!Array.isArray(parsed.t)) throw new Error("missing transactions array");
+
+    const rows = parsed.t.map(parseLlmRow);
+    const transactions = rows.filter((r): r is ExtractedTransaction => r !== null && r !== "skip");
+    const tot = Array.isArray(parsed.tot) ? parsed.tot.map(parseMoney) : [];
+    const result: PageExtraction = {
+      opening_balance: parseMoney(parsed.ob),
+      closing_balance: parseMoney(parsed.cb),
+      transactions,
+      totals: {
+        debitTotal: tot[0] ?? null,
+        creditTotal: tot[1] ?? null,
+        debitCount: tot[2] ?? null,
+        creditCount: tot[3] ?? null,
+      },
+      invalidRows: rows.filter((r) => r === null).length,
+    };
     console.log(
-      `[statement][job:${jobId}] Page ${pageNum} [llm]: opening=${opening_balance}, closing=${closing_balance}, txns=${transactions.length}`
+      `[statement][job:${jobId}] Page ${pageNum} [llm]: opening=${result.opening_balance}, closing=${result.closing_balance}, txns=${transactions.length}, invalid=${result.invalidRows}`
     );
-    return { opening_balance, closing_balance, transactions };
+    return result;
   } catch {
-    console.warn(`[statement][job:${jobId}] Page ${pageNum} returned non-JSON. Raw: ${raw.slice(0, 200)}`);
-    return { opening_balance: null, closing_balance: null, transactions: [] };
+    console.warn(`[statement][job:${jobId}] Page ${pageNum} returned unusable output. Raw: ${raw.slice(0, 200)}`);
+    return { opening_balance: null, closing_balance: null, transactions: [], unreadable: true };
   }
 }
 
 // ── PDF helpers ───────────────────────────────────────────────────────────────
 
-/**
- * Validate file size, load the PDF, enforce page limit, and return per-page Buffers.
- */
-async function splitPdfIntoPages(filePath: string): Promise<Buffer[]> {
+function assertFileSizeAllowed(filePath: string): void {
   const fileSizeKb = fs.statSync(filePath).size / 1024;
   if (fileSizeKb > env.maxStatementFileSizeKb) {
     throw new Error(
       `File size ${fileSizeKb.toFixed(1)} KB exceeds the maximum allowed ${env.maxStatementFileSizeKb} KB.`
     );
   }
+}
 
-  const originalBytes = fs.readFileSync(filePath);
-  const srcDoc = await PDFDocument.load(originalBytes);
-  const totalPages = srcDoc.getPageCount();
-
+function assertPageCountAllowed(totalPages: number): void {
   if (totalPages > env.maxStatementPages) {
     throw new Error(
       `File has ${totalPages} pages. Maximum allowed pages per statement is ${env.maxStatementPages}. ` +
         `This is a temporary limitation; please upload statements with smaller date ranges.`
     );
   }
+}
+
+/**
+ * Validate file size, load the PDF, enforce page limit, and return per-page Buffers.
+ */
+async function splitPdfIntoPages(filePath: string): Promise<Buffer[]> {
+  assertFileSizeAllowed(filePath);
+
+  const originalBytes = fs.readFileSync(filePath);
+  const srcDoc = await PDFDocument.load(originalBytes);
+  const totalPages = srcDoc.getPageCount();
+
+  assertPageCountAllowed(totalPages);
 
   const pageBuffers: Buffer[] = [];
   for (let i = 0; i < totalPages; i++) {
@@ -196,17 +210,35 @@ async function extractPageText(pageBuffer: Buffer): Promise<string> {
   return result.text.trim();
 }
 
+/**
+ * Per-page text for encrypted PDFs. pdf-lib cannot decrypt, so instead of
+ * splitting the file we let pdf-parse open it and return text page by page.
+ */
+async function extractEncryptedPageTexts(filePath: string, password?: string): Promise<string[]> {
+  assertFileSizeAllowed(filePath);
+
+  const parser = new PDFParse({ data: new Uint8Array(fs.readFileSync(filePath)), password });
+  try {
+    assertPageCountAllowed((await parser.getInfo()).total);
+    const result = await parser.getText();
+    return result.pages.map((page) => page.text.trim());
+  } finally {
+    await parser.destroy();
+  }
+}
+
 // ── Per-page LLM call ─────────────────────────────────────────────────────────
 
 async function callLlmPage(
   pageText: string,
   pageNum: number,
   totalPages: number,
-  jobId: string
-): Promise<string> {
-  const prompt = buildPagePrompt(pageNum, totalPages, pageText);
-  const label = `job:${jobId}/page:${pageNum}`;
-  return callLlm(prompt, label);
+  jobId: string,
+  isRetry = false
+): Promise<PageExtraction> {
+  const prompt = buildPagePrompt(pageNum, totalPages, pageText, isRetry);
+  const label = `job:${jobId}/page:${pageNum}${isRetry ? "/retry" : ""}`;
+  return parseLlmRawOutput(await callLlm(prompt, label), pageNum, jobId);
 }
 
 // ── Main async pipeline ───────────────────────────────────────────────────────
@@ -216,7 +248,8 @@ export async function processStatement(
   userId: bigint,
   accountId: bigint,
   filePath: string,
-  isLatestStatement: boolean | null
+  isLatestStatement: boolean | null,
+  pdfAccess: PdfAccess = { encrypted: false }
 ): Promise<void> {
   try {
     await jobRepo.updateJobStatus(
@@ -226,13 +259,16 @@ export async function processStatement(
       "Extracting transactions..."
     );
 
-    // ── Step 1: Validate size + split into per-page buffers ──────────────────
-    const pageBuffers = await splitPdfIntoPages(filePath);
-    const totalPages = pageBuffers.length;
-    console.log(`[statement][job:${jobId}] PDF split into ${totalPages} page(s)`);
-
-    // ── Step 2: Extract text from each page ──────────────────────────────────
-    const pageTexts = await Promise.all(pageBuffers.map(extractPageText));
+    // ── Steps 1–2: Validate, then extract text from each page ────────────────
+    let pageTexts: string[];
+    if (pdfAccess.encrypted) {
+      pageTexts = await extractEncryptedPageTexts(filePath, pdfAccess.password);
+    } else {
+      const pageBuffers = await splitPdfIntoPages(filePath);
+      console.log(`[statement][job:${jobId}] PDF split into ${pageBuffers.length} page(s)`);
+      pageTexts = await Promise.all(pageBuffers.map(extractPageText));
+    }
+    const totalPages = pageTexts.length;
     console.log(
       `[statement][job:${jobId}] Text extracted. Char counts per page: [${pageTexts.map((t) => t.length).join(", ")}]`
     );
@@ -247,10 +283,7 @@ export async function processStatement(
     });
 
     // ── Step 3: Custom parser first, LLM fallback for unresolved pages ───────
-    type TaggedTransaction = LlmTransaction & { pageNum: number; localIdx: number };
-    type PageResultEntry   = LlmPageResult & { pageNum: number };
-
-    const pageResults: PageResultEntry[] = new Array(totalPages);
+    const pageResults: PageExtraction[] = new Array(totalPages);
     const llmNeeded: number[] = [];  // 1-indexed page numbers that need LLM
 
     // Detect bank format on the full concatenated text (first page usually has the header)
@@ -271,7 +304,7 @@ export async function processStatement(
           console.log(
             `[statement][job:${jobId}] Page ${pageNum} [custom]: opening=${result.opening_balance}, closing=${result.closing_balance}, txns=${result.transactions.length}`
           );
-          pageResults[i] = { pageNum, ...result };
+          pageResults[i] = result;
         } else {
           console.warn(`[statement][job:${jobId}] Page ${pageNum} [custom]: 0 txns but date patterns found — falling back to LLM`);
           llmNeeded.push(pageNum);
@@ -298,16 +331,11 @@ export async function processStatement(
             : `Extracting transactions... (pages ${batch[0]}–${batchLast} of ${totalPages})`
         );
 
-        const rawOutputs = await Promise.all(
+        const results = await Promise.all(
           batch.map((pageNum) => callLlmPage(pageTexts[pageNum - 1], pageNum, totalPages, jobId))
         );
-
-        rawOutputs.forEach((raw, k) => {
-          const pageNum = batch[k];
-          pageResults[pageNum - 1] = {
-            pageNum,
-            ...parseLlmRawOutput(raw, pageNum, jobId),
-          };
+        results.forEach((result, k) => {
+          pageResults[batch[k] - 1] = result;
         });
       }
     } else {
@@ -315,65 +343,58 @@ export async function processStatement(
       await jobRepo.updateJobStatus(pool, jobId, "PROCESSING", `Extracting transactions... (page ${totalPages} of ${totalPages})`);
     }
 
-    // ── Step 5: Resolve opening/closing balances ──────────────────────────────
-    // Opening = first valid occurrence scanning forward
-    let openingBalance: number | null = null;
-    for (const page of pageResults) {
-      if (page.opening_balance !== null) {
-        openingBalance = page.opening_balance;
-        console.log(
-          `[statement][job:${jobId}] Opening balance ${openingBalance} found on page ${page.pageNum}`
-        );
-        break;
-      }
-    }
+    // ── Step 4: Check against the printed balances; re-read bad pages once ────
+    let verification = verifyStatement(pageResults);
+    const retryPages = pagesToRetry(verification, totalPages);
+    if (retryPages.length > 0) {
+      console.warn(
+        `[statement][job:${jobId}] Checks failed, re-reading pages [${retryPages.join(", ")}]:\n  ` +
+          verification.issues.map((i) => i.message).join("\n  ")
+      );
+      await jobRepo.updateJobStatus(pool, jobId, "PROCESSING", "Double-checking the balances...");
 
-    // Closing = last valid occurrence scanning backward
-    let closingBalance: number | null = null;
-    for (let i = pageResults.length - 1; i >= 0; i--) {
-      if (pageResults[i].closing_balance !== null) {
-        closingBalance = pageResults[i].closing_balance;
-        console.log(
-          `[statement][job:${jobId}] Closing balance ${closingBalance} found on page ${pageResults[i].pageNum}`
+      const retried = [...pageResults];
+      const RETRY_BATCH = 3;
+      for (let i = 0; i < retryPages.length; i += RETRY_BATCH) {
+        await Promise.all(
+          retryPages.slice(i, i + RETRY_BATCH).map(async (pageNum) => {
+            retried[pageNum - 1] = await callLlmPage(
+              pageTexts[pageNum - 1], pageNum, totalPages, jobId, true
+            );
+          })
         );
-        break;
       }
+      const second = verifyStatement(retried);
+      if (issueScore(second) < issueScore(verification)) verification = second;
     }
-
-    // ── Step 6: Merge transactions maintaining page → local order ─────────────
-    const allTagged: TaggedTransaction[] = pageResults.flatMap((page) =>
-      page.transactions.map((t, localIdx) => ({
-        ...t,
-        pageNum: page.pageNum,
-        localIdx,
-      }))
+    const { openingBalance, closingBalance } = verification;
+    console.log(
+      `[statement][job:${jobId}] Verification: ${verification.status}, opening=${openingBalance}, closing=${closingBalance}` +
+        verification.issues.map((i) => `\n  - ${i.message}`).join("")
     );
 
-    const totalExtractedRaw = allTagged.length;
+    if (verification.rows.length === 0 && verification.status !== "VERIFIED") {
+      throw new Error(
+        "No transactions could be read from this statement. If it is a scanned image, please download the original PDF from your bank."
+      );
+    }
+
+    const totalExtractedRaw = verification.rows.length;
 
     // ── Step 7: VALIDATING ────────────────────────────────────────────────────
     await jobRepo.updateJobStatus(pool, jobId, "VALIDATING", "Validating data...");
 
-    // Normalize — sort by date ASC (stable: preserves page→local order within same date)
-    const normalized = allTagged
-      .map((t) => {
-        const typeUpper = (t.type ?? "").toUpperCase();
-        if (typeUpper !== "CREDIT" && typeUpper !== "DEBIT") {
-          throw new Error(
-            `Transaction[page ${t.pageNum}, local ${t.localIdx}] has invalid type: "${t.type}"`
-          );
-        }
-        return {
-          date: normalizeDate(t.date),
-          description: normalizeDescription(t.description ?? ""),
-          descriptionReadable: (t.description_human_readable ?? "").trim() || null,
-          amount: normalizeAmount(t.amount),
-          type: typeUpper as "CREDIT" | "DEBIT",
-          pageNum: t.pageNum,
-          localIdx: t.localIdx,
-        };
-      })
-      // Sort by date ASC only — stable sort preserves page→local order within same date
+    const normalized = verification.rows
+      .map((t) => ({
+        date: t.date,
+        description: normalizeDescription(t.description),
+        descriptionReadable: (t.description_human_readable ?? "").trim() || null,
+        amount: t.amount.toFixed(2),
+        type: t.type,
+        balanceAfter: t.balance === null ? null : t.balance.toFixed(2),
+        pageNum: t.pageNum,
+      }))
+      // Sort by date ASC only — stable sort preserves statement order within a date
       .sort((a, b) => a.date.localeCompare(b.date))
       // Assign global statement_seq after sorting
       .map((t, idx) => ({ ...t, seq: idx }));
@@ -457,23 +478,22 @@ export async function processStatement(
     }
 
     // ── Step 8: Build items and deduplicate ───────────────────────────────────
-    const items: StatementDraftItem[] = normalized.map((t) => {
-      const fp = computeFingerprint(accountId, t.date, t.amount, t.description, t.type);
-      return {
+    const items: StatementDraftItem[] = assignFingerprints(
+      accountId,
+      normalized.map((t) => ({
         direction: (t.type === "CREDIT" ? "credit" : "debit") as Direction,
         amount: t.amount,
         description: t.description,
         descriptionReadable: t.descriptionReadable,
         transactionDate: t.date,
         statementSeq: t.seq,
-        fingerprint: fp,
-      };
-    });
+        balanceAfter: t.balanceAfter,
+      }))
+    );
 
-    const allFingerprints = items.map((i) => i.fingerprint);
-    const existing = await txRepo.findExistingFingerprints(pool, allFingerprints, userId);
-    const newItems = items.filter((i) => !existing.has(i.fingerprint));
-    const skippedItems = items.filter((i) => existing.has(i.fingerprint));
+    const { newItems, skippedItems, legacyUpgrades } = await splitNewAndExisting(
+      pool, userId, accountId, items
+    );
     const duplicatesSkipped = skippedItems.length;
 
     // ── Step 8c: Account balance reconciliation check ─────────────────────────
@@ -552,10 +572,22 @@ export async function processStatement(
       );
     }
 
-    // ── Step 8b: If either check requires confirmation, pause here ────────────
-    if (deltaStatus !== "OK" || acctDelta !== null) {
+    // ── Step 8b: If any check requires confirmation, pause here ───────────────
+    // Nothing to check against only matters if there is something to import.
+    const needsReview =
+      verification.status === "FAILED" ||
+      (verification.status === "UNVERIFIED" && newItems.length > 0);
+    // The app already explains an overall gap in its own section.
+    const reviewMessages = verification.issues
+      .filter((i) => !(i.kind === "OVERALL" && delta > 0))
+      .map((i) => i.message);
+
+    if (needsReview || deltaStatus !== "OK" || acctDelta !== null) {
       await jobRepo.setAwaitingConfirmation(pool, jobId, {
         pending_transactions: newItems,
+        legacy_upgrades: legacyUpgrades,
+        verification_status: verification.status,
+        verification_messages: reviewMessages,
         total_extracted: totalExtracted,
         duplicates_skipped: duplicatesSkipped,
         delta,
@@ -594,7 +626,18 @@ export async function processStatement(
       );
     }
 
-    const totalInserted = await txRepo.insertStatementDrafts(pool, userId, accountId, newItems);
+    const client = await pool.connect();
+    let totalInserted: number;
+    try {
+      await client.query("BEGIN");
+      totalInserted = await saveStatementRows(client, userId, accountId, newItems, legacyUpgrades);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
 
     // ── Step 10: COMPLETED ────────────────────────────────────────────────────
     await jobRepo.completeJob(pool, jobId, {
@@ -605,7 +648,7 @@ export async function processStatement(
     });
 
     console.log(
-      `[statement][job:${jobId}] ✅ Done — extracted=${totalExtracted} (raw=${totalExtractedRaw}), inserted=${totalInserted}, skipped=${duplicatesSkipped}`
+      `[statement][job:${jobId}] ✅ Done — extracted=${totalExtracted} (raw=${totalExtractedRaw}), inserted=${totalInserted}, skipped=${duplicatesSkipped}, upgraded=${legacyUpgrades.length}`
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown processing error";

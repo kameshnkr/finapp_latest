@@ -330,10 +330,16 @@ class FinappApi {
     required List<int> fileBytes,
     required String fileName,
     bool? isLatestStatement,
+    String? pdfPassword,
+    bool rememberPassword = true,
   }) async {
     final fields = <String, String>{'accountId': accountId};
     if (isLatestStatement != null) {
       fields['isLatestStatement'] = isLatestStatement.toString();
+    }
+    if (pdfPassword != null) {
+      fields['pdfPassword'] = pdfPassword;
+      fields['rememberPassword'] = rememberPassword.toString();
     }
     final j =
         await _client.postMultipartBytes(

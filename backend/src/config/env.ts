@@ -28,6 +28,9 @@ export const env = {
   // Statement upload limits (override via env vars)
   maxStatementPages: parseInt(process.env.MAX_STATEMENT_PAGES ?? "10", 10),
   maxStatementFileSizeKb: parseInt(process.env.MAX_STATEMENT_FILE_SIZE_KB ?? "200", 10),
+  // 64 hex chars. Encrypts saved statement PDF passwords; without it, protected
+  // PDFs still upload but the password is not remembered.
+  statementPasswordKey: process.env.STATEMENT_PASSWORD_KEY ?? "",
 
   // ── Investments (independent config, additive only) ──────────────────────
   // Per-trade "amount ≈ units × price" sanity tolerance: max(absolute, relative).
