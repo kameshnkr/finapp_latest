@@ -92,9 +92,15 @@ class _InvestmentsSectionRootState extends State<InvestmentsSectionRoot>
   void _loadOnce() {
     if (_hasLoadedOnce) return;
     _hasLoadedOnce = true;
-    context.read<InvestmentsController>().loadHome();
-    // Fire-and-forget — must never block/delay the page's own loading state.
-    _autoRefreshPrices();
+    // Deferred to after the current frame: both callers (initState and
+    // didUpdateWidget) run while the tree is building, and loadHome() calls
+    // notifyListeners() synchronously, which Flutter rejects mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<InvestmentsController>().loadHome();
+      // Fire-and-forget — must never block/delay the page's own loading state.
+      _autoRefreshPrices();
+    });
   }
 
   /// Silent price refresh — triggered once per app session on first entry
