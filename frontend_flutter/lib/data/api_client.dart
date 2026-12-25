@@ -17,6 +17,16 @@ class ApiException implements Exception {
   final int status;
   final String body;
 
+  /// Machine-readable `code` from the server's error JSON, if it sent one.
+  String? get code {
+    try {
+      final j = jsonDecode(body);
+      return j is Map<String, dynamic> ? j['code'] as String? : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   @override
   String toString() => 'ApiException($status): $body';
 }

@@ -7,11 +7,13 @@
  *  - CREDIT vs DEBIT is determined by comparing current balance to previous balance
  *  - OPENING BALANCE / CLOSING BALANCE appear on dedicated lines
  *
- * Returns the same LlmPageResult type used by the LLM path, so it is a
- * drop-in replacement with no changes needed downstream.
+ * Returns the same PageExtraction type used by the LLM path, so it is a
+ * drop-in replacement with no changes needed downstream. That includes the
+ * balance checks, which also correct the first row of a page: its type can't be
+ * known here when the page doesn't repeat the previous balance.
  */
 
-import type { LlmPageResult, LlmTransaction } from "../statementProcessingService.js";
+import type { ExtractedTransaction, PageExtraction } from "../statementVerification.js";
 
 // ── Human-readable description rules ─────────────────────────────────────────
 
@@ -77,7 +79,7 @@ const DATE_START = /^\d{2}-\d{2}-\d{4}/;
 const DATE_PART  = /^(\d{2}-\d{2}-\d{4})\s*/;
 const CHQ_PREFIX = /^\d{5,10}\s+/;  // optional cheque number after date
 
-export function parseAxisBankPage(text: string): LlmPageResult {
+export function parseAxisBankPage(text: string): PageExtraction {
   const lines = text
     .split("\n")
     .map((l) => l.trim())
@@ -114,13 +116,15 @@ export function parseAxisBankPage(text: string): LlmPageResult {
 
     if (DATE_START.test(line)) {
       records.push(line);
-    } else if (records.length > 0) {
+    } else if (records.length > 0 && !TAIL_RE.test(records[records.length - 1]!)) {
+      // A record that already has its amount, balance and branch code is complete;
+      // what follows is page furniture such as "AXIS BANK" / "Page 1 of 3".
       records[records.length - 1] += " " + line;
     }
   }
 
   // ── Step 3: Parse each record ─────────────────────────────────────────────
-  const transactions: LlmTransaction[] = [];
+  const transactions: ExtractedTransaction[] = [];
   let prevBalance: number | null = opening_balance;
 
   for (const record of records) {
@@ -151,6 +155,7 @@ export function parseAxisBankPage(text: string): LlmPageResult {
       description_human_readable: humanReadable(desc),
       amount,
       type,
+      balance,
     });
   }
 

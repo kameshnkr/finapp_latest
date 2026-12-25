@@ -322,9 +322,13 @@ class StatementJobDto {
     this.result,
     this.errorMessage,
     this.confirmationData,
+    this.passwordSaved,
   });
 
   final String jobId;
+
+  /// Upload response only, when asked to remember a PDF password
+  final bool? passwordSaved;
 
   /// UPLOADING | PROCESSING | VALIDATING | SAVING | COMPLETED | FAILED
   /// | AWAITING_CONFIRMATION | REJECTED
@@ -346,6 +350,7 @@ class StatementJobDto {
       StatementJobDto(
         jobId: j['job_id'] as String,
         status: j['status'] as String,
+        passwordSaved: j['password_saved'] as bool?,
       );
 
   factory StatementJobDto.fromStatusJson(Map<String, dynamic> j) {
@@ -382,7 +387,14 @@ class StatementConfirmationDataDto {
     this.acctDbBalance,
     this.acctProjectedBalance,
     this.acctClosingBalance,
+    this.verificationStatus = 'VERIFIED',
+    this.verificationMessages = const [],
   });
+
+  /// 'VERIFIED', 'FAILED' (see [verificationMessages]) or 'UNVERIFIED'
+  /// (the statement prints nothing to check against)
+  final String verificationStatus;
+  final List<String> verificationMessages;
 
   /// Absolute internal balance gap (₹) — from opening/closing check
   final double delta;
@@ -445,6 +457,10 @@ class StatementConfirmationDataDto {
         acctClosingBalance: j['acct_closing_balance'] != null
             ? (j['acct_closing_balance'] as num).toDouble()
             : null,
+        verificationStatus: j['verification_status'] as String? ?? 'VERIFIED',
+        verificationMessages:
+            (j['verification_messages'] as List<dynamic>? ?? [])
+                .cast<String>(),
       );
 }
 

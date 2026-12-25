@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
+import '../../data/api_client.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import 'pdf_password_sheet.dart';
 import 'transaction_flow_screens.dart';
 
 class StatementUploadPage extends StatefulWidget {
@@ -45,10 +47,18 @@ class _StatementUploadPageState extends State<StatementUploadPage>
   Timer? _pollTimer;
 
   // Continuous spin animation for the processing indicator
-  late final AnimationController _spinController = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 2),
-  )..repeat();
+  late final AnimationController _spinController;
+
+  // Created eagerly: a lazy initializer could first run inside dispose(), where
+  // looking up the ticker's ancestors is no longer allowed.
+  @override
+  void initState() {
+    super.initState();
+    _spinController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat();
+  }
 
   @override
   void dispose() {
@@ -87,18 +97,90 @@ class _StatementUploadPageState extends State<StatementUploadPage>
       _statusMessage = 'Uploading...';
     });
 
+    final isLatestStatement = _isLatestStatement;
+    Future<StatementJobDto> upload({String? password, bool remember = true}) =>
+        app.api.uploadStatement(
+          accountId: accountId,
+          fileBytes: fileBytes,
+          fileName: file.name,
+          isLatestStatement: isLatestStatement,
+          pdfPassword: password,
+          rememberPassword: remember,
+        );
+
     try {
-      final job = await app.api.uploadStatement(
-        accountId: accountId,
-        fileBytes: fileBytes,
-        fileName: file.name,
-        isLatestStatement: _isLatestStatement,
-      );
-      _jobId = job.jobId;
-      _startPolling();
+      _onUploaded(await upload());
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      switch (e.code) {
+        case 'PDF_PASSWORD_REQUIRED':
+          await _unlockAndUpload(
+              file.name, 'This PDF is password-protected', upload);
+        case 'PDF_SAVED_PASSWORD_INCORRECT':
+          await _unlockAndUpload(
+              file.name, "Your saved password didn't work", upload);
+        default:
+          _showError(e.toString());
+      }
     } catch (e) {
       _showError(e.toString());
     }
+  }
+
+  void _onUploaded(StatementJobDto job) {
+    if (!mounted) return;
+    setState(() {
+      _stage = _UploadStage.processing;
+      _jobId = job.jobId;
+    });
+    _startPolling();
+    if (job.passwordSaved == false) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              "Couldn't save the password. You'll be asked again next time."),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  /// Keeps the picked file in memory and resends it with the typed password.
+  Future<void> _unlockAndUpload(
+    String fileName,
+    String title,
+    Future<StatementJobDto> Function({String? password, bool remember}) upload,
+  ) async {
+    setState(() => _stage = _UploadStage.selectAccount);
+
+    StatementJobDto? job;
+    Object? failure;
+    await showPdfPasswordSheet(
+      context,
+      fileName: fileName,
+      title: title,
+      onUnlock: (password, remember) async {
+        try {
+          job = await upload(password: password, remember: remember);
+        } on ApiException catch (e) {
+          if (e.code == 'PDF_PASSWORD_INCORRECT') {
+            return 'Incorrect password. Please try again.';
+          }
+          failure = e;
+        } catch (e) {
+          failure = e;
+        }
+        return null;
+      },
+    );
+
+    if (!mounted) return;
+    if (job != null) {
+      _onUploaded(job!);
+    } else if (failure != null) {
+      _showError(failure.toString());
+    }
+    // Otherwise cancelled: stay on account selection.
   }
 
   void _startPolling() {
@@ -531,7 +613,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
                 if (data.duplicatesSkipped > 0) ...[
                   const SizedBox(height: 8),
                   _ConfirmStat(
-                    label: 'Already in drafts (skipped)',
+                    label: 'Already added (skipped)',
                     value: '${data.duplicatesSkipped}',
                     valueColor: cs.onSurfaceVariant,
                   ),
@@ -539,6 +621,13 @@ class _StatementUploadPageState extends State<StatementUploadPage>
               ],
             ),
           ),
+
+          // ── Extraction checks that failed or couldn't run ───────────────
+          if (data.verificationStatus == 'UNVERIFIED' ||
+              data.verificationMessages.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            _VerificationNotice(data: data),
+          ],
 
           // ── Internal balance mismatch section ───────────────────────────
           if (hasInternalDelta) ...[
@@ -665,7 +754,9 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             ),
             const SizedBox(height: 6),
             Text(
-              'Transactions have been added to your drafts.',
+              result?.totalInserted == 0
+                  ? 'No new transactions. Everything in this statement was already added.'
+                  : 'Transactions have been added to your drafts.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
@@ -1160,6 +1251,70 @@ class _LatestStatementToggle extends StatelessWidget {
 }
 
 // ── Internal balance mismatch section ────────────────────────────────────────
+
+class _VerificationNotice extends StatelessWidget {
+  const _VerificationNotice({required this.data});
+
+  static const _maxShown = 5;
+
+  final StatementConfirmationDataDto data;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final messages = data.verificationMessages;
+    final hidden = messages.length - _maxShown;
+    final unverified = data.verificationStatus == 'UNVERIFIED';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(AppRadii.md),
+        border: Border.all(color: Colors.amber.shade300),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.fact_check_outlined,
+              size: 20, color: Colors.amber.shade800),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  unverified
+                      ? "We couldn't verify this statement"
+                      : 'Some rows need a check',
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  unverified
+                      ? 'It shows no balances or totals to check against. After importing, compare your drafts with the PDF.'
+                      : 'Compare these with the PDF before importing.',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: cs.onSurfaceVariant),
+                ),
+                for (final message in messages.take(_maxShown)) ...[
+                  const SizedBox(height: 6),
+                  Text('• $message', style: theme.textTheme.bodySmall),
+                ],
+                if (hidden > 0) ...[
+                  const SizedBox(height: 6),
+                  Text('+ $hidden more', style: theme.textTheme.bodySmall),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _InternalBalanceSection extends StatelessWidget {
   const _InternalBalanceSection({

@@ -253,7 +253,14 @@ export type StatementDraftItem = {
   descriptionReadable: string | null;
   transactionDate: string; // YYYY-MM-DD
   statementSeq: number;    // position in statement (0-based), used for ordering
+  balanceAfter: string | null; // running balance on the row, if the statement has one
   fingerprint: string;
+};
+
+export type LegacyFingerprintUpgrade = {
+  id: string;
+  fingerprint: string;
+  balanceAfter: string | null;
 };
 
 /**
@@ -328,7 +335,7 @@ export async function insertStatementDrafts(
   for (const item of items) {
     const id = nextId();
     rows.push(
-      `($${p}, $${p + 1}, $${p + 2}, $${p + 3}, $${p + 4}::numeric, 'draft', 'statement', $${p + 5}, $${p + 6}, $${p + 7}::date, $${p + 8}, $${p + 9}::int)`
+      `($${p}, $${p + 1}, $${p + 2}, $${p + 3}, $${p + 4}::numeric, 'draft', 'statement', $${p + 5}, $${p + 6}, $${p + 7}::date, $${p + 8}, $${p + 9}::int, $${p + 10}::numeric)`
     );
     values.push(
       id,
@@ -340,17 +347,84 @@ export async function insertStatementDrafts(
       item.descriptionReadable,
       item.transactionDate,
       item.fingerprint,
-      item.statementSeq
+      item.statementSeq,
+      item.balanceAfter
     );
-    p += 10;
+    p += 11;
   }
 
   const result = await db.query(
     `INSERT INTO transactions
-       (id, user_id, account_id, direction, amount, status, source, description, description_readable, transaction_date, fingerprint, statement_seq)
+       (id, user_id, account_id, direction, amount, status, source, description, description_readable, transaction_date, fingerprint, statement_seq, balance_after)
      VALUES ${rows.join(", ")}
      ON CONFLICT (fingerprint) WHERE fingerprint IS NOT NULL DO NOTHING`,
     values
   );
   return result.rowCount ?? 0;
+}
+
+/** Statement rows in a date range that still carry an old-style fingerprint. */
+export async function findLegacyStatementRows(
+  db: Pool | PoolClient,
+  params: {
+    userId: bigint;
+    accountId: bigint;
+    from: string;
+    to: string;
+    currentPrefix: string;
+    excludeDescriptions: string[];
+  }
+): Promise<{ id: string; transaction_date: string; amount: string; direction: Direction }[]> {
+  const r = await db.query<{
+    id: string;
+    transaction_date: string;
+    amount: string;
+    direction: Direction;
+  }>(
+    `SELECT id::text, transaction_date, amount::text, direction
+     FROM transactions
+     WHERE user_id = $1
+       AND account_id = $2
+       AND source = 'statement'
+       AND transaction_date BETWEEN $3::date AND $4::date
+       AND fingerprint IS NOT NULL
+       AND NOT starts_with(fingerprint, $5)
+       AND NOT (COALESCE(description, '') = ANY($6::text[]))
+     ORDER BY transaction_date, statement_seq NULLS LAST, id`,
+    [
+      params.userId,
+      params.accountId,
+      params.from,
+      params.to,
+      params.currentPrefix,
+      params.excludeDescriptions,
+    ]
+  );
+  return r.rows;
+}
+
+/** Only touches the fingerprint and balance; everything the user sees is kept. */
+export async function upgradeLegacyFingerprints(
+  db: Pool | PoolClient,
+  userId: bigint,
+  upgrades: LegacyFingerprintUpgrade[],
+  currentPrefix: string
+): Promise<void> {
+  if (upgrades.length === 0) return;
+  await db.query(
+    `UPDATE transactions t
+     SET fingerprint = u.fingerprint, balance_after = u.balance_after
+     FROM unnest($2::bigint[], $3::text[], $4::numeric[]) AS u(id, fingerprint, balance_after)
+     WHERE t.id = u.id
+       AND t.user_id = $1
+       AND NOT starts_with(t.fingerprint, $5)
+       AND NOT EXISTS (SELECT 1 FROM transactions x WHERE x.fingerprint = u.fingerprint)`,
+    [
+      userId,
+      upgrades.map((u) => u.id),
+      upgrades.map((u) => u.fingerprint),
+      upgrades.map((u) => u.balanceAfter),
+      currentPrefix,
+    ]
+  );
 }

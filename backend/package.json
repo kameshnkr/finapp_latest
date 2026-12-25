@@ -9,6 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "build:prod": "npm install && npm run build",
     "migrate": "tsx src/scripts/migrate.ts",
+    "test:statements": "tsx src/scripts/statementVerificationTest.ts",
     "test:investments": "tsx src/scripts/investmentsReconciliationTest.ts && tsx src/scripts/investmentsCoreLogicTest.ts"
   },
   "dependencies": {
