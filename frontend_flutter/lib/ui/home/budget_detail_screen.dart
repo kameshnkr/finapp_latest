@@ -83,7 +83,7 @@ class BudgetDetailScreen extends StatelessWidget {
           const SizedBox(height: 6),
 
           // ── Previous periods ─────────────────────────────────────────────
-          _PreviousPeriodsButton(budgetId: budgetId),
+          _PreviousPeriodsButton(budget: b),
 
           const SizedBox(height: 14),
 
@@ -165,14 +165,18 @@ class BudgetDetailScreen extends StatelessWidget {
 // ── Previous periods button ───────────────────────────────────────────────────
 
 class _PreviousPeriodsButton extends StatelessWidget {
-  const _PreviousPeriodsButton({required this.budgetId});
-  final String budgetId;
+  const _PreviousPeriodsButton({required this.budget});
+  final BudgetDto budget;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return GestureDetector(
-      onTap: () => showPreviousPeriodsSheet(context, budgetId: budgetId),
+      onTap: () => showPreviousPeriodsSheet(
+        context,
+        budgetId: budget.id,
+        budgetName: budget.name,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

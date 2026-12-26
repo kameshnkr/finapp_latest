@@ -1,5 +1,3 @@
-import '../data/models/models.dart';
-
 const _shortMonths = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
@@ -44,22 +42,4 @@ String periodLabel(String? startDate, String endDate, {DateTime? now}) {
   if (start == null) return 'Until ${shortDate(end, now: today)}';
   if (start == end) return shortDate(start, now: today);
   return '${shortDate(start, now: today)} – ${shortDate(end, now: today)}';
-}
-
-/// Message after settling. Says where transactions went only when some of them
-/// didn't land in the current period: "Settled 3 in December, 5 in January".
-String settledMessage(List<SettledPeriodDto> periods, {DateTime? now}) {
-  if (periods.every((p) => p.isActive == true)) return 'Settled';
-  final today = now ?? DateTime.now();
-
-  String place(SettledPeriodDto p) {
-    if (p.isActive == null) return "outside this budget's periods";
-    final month = _monthName(_parse(p.startDate), _parse(p.endDate), today);
-    if (month != null) return 'in $month';
-    return p.isActive!
-        ? 'in the current period'
-        : 'in ${periodLabel(p.startDate, p.endDate!, now: today)}';
-  }
-
-  return 'Settled ${periods.map((p) => '${p.count} ${place(p)}').join(', ')}';
 }

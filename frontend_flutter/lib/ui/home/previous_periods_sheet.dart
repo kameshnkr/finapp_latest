@@ -13,6 +13,7 @@ import 'budget_stats.dart';
 void showPreviousPeriodsSheet(
   BuildContext context, {
   required String budgetId,
+  required String budgetName,
 }) {
   final periods = context.read<AppController>().api.fetchBudgetPeriods(
     budgetId,
@@ -21,13 +22,19 @@ void showPreviousPeriodsSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => PreviousPeriodsSheet(periods: periods),
+    builder: (_) =>
+        PreviousPeriodsSheet(budgetName: budgetName, periods: periods),
   );
 }
 
 class PreviousPeriodsSheet extends StatelessWidget {
-  const PreviousPeriodsSheet({super.key, required this.periods});
+  const PreviousPeriodsSheet({
+    super.key,
+    required this.budgetName,
+    required this.periods,
+  });
 
+  final String budgetName;
   final Future<List<BudgetPeriodDto>> periods;
 
   @override
@@ -42,7 +49,7 @@ class PreviousPeriodsSheet extends StatelessWidget {
       builder: (context, scrollController) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _SheetHeader(),
+          _SheetHeader(budgetName: budgetName),
           Expanded(
             child: FutureBuilder<List<BudgetPeriodDto>>(
               future: periods,
@@ -73,10 +80,11 @@ class PreviousPeriodsSheet extends StatelessWidget {
   }
 }
 
-/// Title with the close button in the top right corner. Draws its own drag
+/// Title and budget name, with the close button in the top right corner. Draws its own drag
 /// handle, because the built-in one pushes everything below it down.
 class _SheetHeader extends StatelessWidget {
-  const _SheetHeader();
+  const _SheetHeader({required this.budgetName});
+  final String budgetName;
 
   @override
   Widget build(BuildContext context) {
@@ -86,15 +94,28 @@ class _SheetHeader extends StatelessWidget {
       alignment: Alignment.topCenter,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
+          padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'Previous periods',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Previous periods',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      budgetName,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
               IconButton(

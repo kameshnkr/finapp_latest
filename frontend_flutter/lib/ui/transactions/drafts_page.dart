@@ -9,7 +9,7 @@ import '../../core/snack_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
-import '../../utils/period_labels.dart';
+import 'settled_periods_dialog.dart';
 // ── Date-section helpers ───────────────────────────────────────────────────────
 
 class _DateHeader {
@@ -135,6 +135,9 @@ class _DateSectionHeader extends StatelessWidget {
 }
 
 enum _Step { type, budget, category }
+
+/// Set once the user ticks "Don't show again" on the settled popup.
+const _kHideSettledPopup = 'hideSettledPopup';
 
 /// Sentinel passed through onPickBudget when the user selects "Unallocated".
 const _kUnallocated = '__unallocated__';
@@ -283,22 +286,45 @@ class _DraftsPageState extends State<DraftsPage> {
     // For transfer, a null budgetId is only valid when the user explicitly
     // chose Unallocated; otherwise the budget step hasn't been completed yet.
     if (t == 'transfer' && _budgetId == null && !_isUnallocated) return;
+    final budgetId = _budgetId;
+    // Outlives this page, so the dialog still shows if the user switches tabs.
+    final navigator = Navigator.of(context, rootNavigator: true);
+    // Belongs to the open Transactions screen: kept while switching its tabs,
+    // gone once the screen is closed.
+    final storage = PageStorage.of(context);
     try {
       final periods = await app.api.settle(
         transactionIds: ids,
         transactionType: t,
-        budgetId: _budgetId,
+        budgetId: budgetId,
         categoryId: t == 'transfer' ? null : _categoryId,
       );
       await app.refreshAll();
-      if (!mounted) return;
-      final message = settledMessage(periods);
-      showTopSnack(
-        context,
-        message,
-        visible: Duration(milliseconds: message == 'Settled' ? 1200 : 3000),
-      );
-      _afterSuccess();
+      if (mounted) _afterSuccess();
+      if (!navigator.mounted) return;
+      final hidePopup =
+          storage.readState(
+            navigator.context,
+            identifier: _kHideSettledPopup,
+          ) ==
+          true;
+      if (budgetId != null &&
+          !hidePopup &&
+          periods.any((p) => p.isActive != true)) {
+        await showSettledPeriodsDialog(
+          navigator.context,
+          budgetId: budgetId,
+          budgetName: app.budgets.firstWhere((b) => b.id == budgetId).name,
+          periods: periods,
+          onHideChanged: (hide) => storage.writeState(
+            navigator.context,
+            hide,
+            identifier: _kHideSettledPopup,
+          ),
+        );
+      } else if (mounted) {
+        showTopSnack(context, 'Settled');
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _committing = false);
