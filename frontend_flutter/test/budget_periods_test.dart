@@ -2,6 +2,7 @@ import 'package:finapp/core/app_theme.dart';
 import 'package:finapp/data/models/models.dart';
 import 'package:finapp/ui/home/budget_stats.dart';
 import 'package:finapp/ui/home/previous_periods_sheet.dart';
+import 'package:finapp/ui/transactions/settled_periods_dialog.dart';
 import 'package:finapp/utils/period_labels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,32 +27,103 @@ void main() {
     });
   });
 
-  group('settledMessage', () {
-    test('stays short when everything is in the current period', () {
-      expect(settledMessage([]), 'Settled');
-      expect(settledMessage([_settled(4, '2027-01-01', '2027-01-31', true)]), 'Settled');
+  group('settled dialog', () {
+    // What the dialog was closed with: true = view previous periods.
+    Future<List<bool?>> open(WidgetTester tester, List<SettledPeriodDto> periods,
+        {ValueChanged<bool>? onHideChanged}) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final results = <bool?>[];
+      await tester.pumpWidget(MaterialApp(
+        theme: buildFinappTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => results.add(await showDialog<bool>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => SettledPeriodsDialog(
+                  budgetName: 'Monthly Regular',
+                  periods: periods,
+                  onHideChanged: onHideChanged ?? (_) {},
+                ),
+              )),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return results;
+    }
+
+    testWidgets('names the past period and stays until OK', (tester) async {
+      final results = await open(tester, [
+        _settled(3, '2020-11-01', '2020-11-30', false),
+        _settled(1, '2020-12-01', null, true),
+      ]);
+      expect(find.text('Added to a past period'), findsOneWidget);
+      expect(find.text('Monthly Regular'), findsOneWidget);
+      expect(find.text('November 2020'), findsOneWidget);
+      expect(find.text('3 transactions'), findsOneWidget);
+      expect(find.text('Current period'), findsOneWidget);
+      expect(find.text('1 transaction'), findsOneWidget);
+      expect(find.text('Not in any period'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Added to a past period'), findsOneWidget);
+
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Added to a past period'), findsNothing);
+      expect(results, [null]);
     });
-    test('names the periods when they differ', () {
-      expect(
-        settledMessage([
-          _settled(3, '2026-12-01', '2026-12-31', false),
-          _settled(5, '2027-01-01', '2027-01-31', true),
-        ], now: now),
-        'Settled 3 in December 2026, 5 in January',
-      );
-      expect(
-        settledMessage([
-          _settled(1, '2026-12-01', '2026-12-14', false),
-          _settled(2, '2026-12-15', null, true),
-        ], now: now),
-        'Settled 1 in 1 Dec 2026 – 14 Dec 2026, 2 in the current period',
-      );
+
+    testWidgets('can open the previous periods', (tester) async {
+      final results = await open(tester, [
+        _settled(1, '2020-10-01', '2020-10-31', false),
+        _settled(1, '2020-11-01', '2020-11-30', false),
+      ]);
+      expect(find.text('Added to past periods'), findsOneWidget);
+      await tester.tap(find.text('View previous periods'));
+      await tester.pumpAndSettle();
+      expect(results, [true]);
     });
-    test('says when a transaction is outside every period', () {
-      expect(
-        settledMessage([_settled(1, null, null, null)], now: now),
-        "Settled 1 outside this budget's periods",
-      );
+
+    testWidgets('reports the "Don\'t show again" box', (tester) async {
+      final hidden = <bool>[];
+      await open(tester, [_settled(1, '2020-11-01', '2020-11-30', false)],
+          onHideChanged: hidden.add);
+      final label = find.textContaining("Don't show again");
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(hidden, [true, false]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('says when nothing is counted in any period', (tester) async {
+      await open(tester, [_settled(1, null, null, null)]);
+      expect(find.text('Not counted in any period'), findsOneWidget);
+      expect(find.text('Not in any period'), findsOneWidget);
+      expect(find.text('View previous periods'), findsNothing);
+    });
+
+    testWidgets('covers past and uncounted in one dialog', (tester) async {
+      await open(tester, [
+        _settled(2, '2020-11-01', '2020-11-30', false),
+        _settled(1, null, null, null),
+      ]);
+      expect(find.text('Added to a past period'), findsOneWidget);
+      expect(find.text('Not in any period'), findsOneWidget);
+      expect(find.textContaining("before this budget's first period"), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -85,10 +157,11 @@ void main() {
     ];
     await tester.pumpWidget(MaterialApp(
       theme: buildFinappTheme(),
-      home: Scaffold(body: PreviousPeriodsSheet(periods: Future.value(periods))),
+      home: Scaffold(body: PreviousPeriodsSheet(budgetName: 'Monthly Regular', periods: Future.value(periods))),
     ));
     await tester.pumpAndSettle();
 
+    expect(find.text('Monthly Regular'), findsOneWidget);
     expect(find.text('February 2020'), findsOneWidget);
     expect(find.text('January 2020'), findsOneWidget);
     expect(find.text('Rent'), findsNothing);
@@ -119,7 +192,7 @@ void main() {
             onPressed: () => showModalBottomSheet<void>(
               context: context,
               isScrollControlled: true,
-              builder: (_) => PreviousPeriodsSheet(periods: Future.value([])),
+              builder: (_) => PreviousPeriodsSheet(budgetName: 'Monthly Regular', periods: Future.value([])),
             ),
             child: const Text('open'),
           ),
@@ -139,7 +212,7 @@ void main() {
   testWidgets('previous periods: empty and failed states', (tester) async {
     Future<void> show(Future<List<BudgetPeriodDto>> f) async {
       await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: PreviousPeriodsSheet(key: UniqueKey(), periods: f)),
+        home: Scaffold(body: PreviousPeriodsSheet(key: UniqueKey(), budgetName: 'Monthly Regular', periods: f)),
       ));
       await tester.pumpAndSettle();
     }
