@@ -7,48 +7,21 @@ import '../../data/models/models.dart';
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import 'budget_stats.dart';
+import 'new_period_dialog.dart';
+import 'previous_periods_sheet.dart';
 import 'reallocate_budget_sheet.dart';
 
-class BudgetDetailScreen extends StatefulWidget {
+class BudgetDetailScreen extends StatelessWidget {
   const BudgetDetailScreen({super.key, required this.budgetId});
 
   final String budgetId;
-
-  @override
-  State<BudgetDetailScreen> createState() => _BudgetDetailScreenState();
-}
-
-class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
-  List<BudgetSnapshotDto> _snapshots = [];
-  bool _snapshotsLoaded = false;
-
-  String get budgetId => widget.budgetId;
 
   BudgetDto? _find(List<BudgetDto> budgets) {
     for (final b in budgets) {
       if (b.id == budgetId) return b;
     }
     return null;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  Future<void> _loadSnapshots() async {
-    final app = context.read<AppController>();
-    try {
-      final snaps = await app.api.fetchBudgetSnapshots(budgetId);
-      if (mounted) {
-        setState(() {
-          _snapshots = snaps;
-          _snapshotsLoaded = true;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _snapshotsLoaded = true);
-    }
   }
 
   @override
@@ -109,16 +82,8 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
           ),
           const SizedBox(height: 6),
 
-          // ── Snapshot history button ──────────────────────────────────────
-          _ShowHistoryButton(
-            budgetId: budgetId,
-            onLoad: (snaps) => setState(() {
-              _snapshots = snaps;
-              _snapshotsLoaded = true;
-            }),
-            snapshots: _snapshots,
-            loaded: _snapshotsLoaded,
-          ),
+          // ── Previous periods ─────────────────────────────────────────────
+          _PreviousPeriodsButton(budgetId: budgetId),
 
           const SizedBox(height: 14),
 
@@ -126,7 +91,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
           _ScheduleRow(
             budget: b,
             onEdit: () => _showEditSheet(context, b),
-            onReset: () => _showResetConfirmation(context, b),
+            onReset: () => showNewPeriodDialog(context, b),
           ),
           const SizedBox(height: 24),
 
@@ -160,87 +125,19 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
           if (b.categories.isEmpty)
             _EmptyCategoriesHint()
           else
-            _CategoryConnectorList(budgetId: b.id, categories: b.categories),
+            CategoryConnectorList(
+              children: [
+                for (final c in b.categories)
+                  _CategoryEstimateCard(
+                    key: ValueKey('${c.id}-${c.version}'),
+                    budgetId: b.id,
+                    category: c,
+                  ),
+              ],
+            ),
+          _DeletedCategoriesNote(categories: b.archivedCategories),
 
           const SizedBox(height: 16),
-        ],
-      ),
-    );
-  }
-
-  void _showResetConfirmation(BuildContext context, BudgetDto budget) {
-    final cs = Theme.of(context).colorScheme;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset budget?'),
-        content: Text(
-          budget.resetType == 'scheduled'
-              ? 'This will start a new period from today and clear all spending. '
-                    'The next period end will follow your existing schedule.'
-              : 'This will clear all spending and start fresh from today.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: cs.error),
-            onPressed: () async {
-              Navigator.pop(ctx); // close confirm dialog
-              // Show blocking loader
-              showDialog<void>(
-                context: context,
-                barrierDismissible: false,
-                builder: (_) => const PopScope(
-                  canPop: false,
-                  child: Center(
-                    child: Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 16),
-                            Text('Resetting budget…'),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-              final app = context.read<AppController>();
-              try {
-                await app.resetBudget(budget.id);
-              } catch (e) {
-                if (context.mounted) {
-                  Navigator.pop(context); // close loader
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
-                  return;
-                }
-              }
-              if (context.mounted) {
-                Navigator.pop(context); // close loader
-                // Invalidate snapshot cache so next open re-fetches
-                setState(() {
-                  _snapshots = [];
-                  _snapshotsLoaded = false;
-                });
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Budget reset successfully'),
-                    duration: Duration(seconds: 2),
-                  ),
-                );
-              }
-            },
-            child: const Text('Reset'),
-          ),
         ],
       ),
     );
@@ -265,80 +162,21 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
   }
 }
 
-// ── Snapshot history carousel ─────────────────────────────────────────────────
+// ── Previous periods button ───────────────────────────────────────────────────
 
-class _ShowHistoryButton extends StatefulWidget {
-  const _ShowHistoryButton({
-    required this.budgetId,
-    required this.onLoad,
-    required this.snapshots,
-    required this.loaded,
-  });
+class _PreviousPeriodsButton extends StatelessWidget {
+  const _PreviousPeriodsButton({required this.budgetId});
   final String budgetId;
-  final void Function(List<BudgetSnapshotDto>) onLoad;
-  final List<BudgetSnapshotDto> snapshots;
-  final bool loaded;
-
-  @override
-  State<_ShowHistoryButton> createState() => _ShowHistoryButtonState();
-}
-
-class _ShowHistoryButtonState extends State<_ShowHistoryButton> {
-  bool _loading = false;
-
-  Future<void> _show() async {
-    List<BudgetSnapshotDto> snaps = widget.snapshots;
-
-    if (!widget.loaded) {
-      setState(() => _loading = true);
-      try {
-        final app = context.read<AppController>();
-        snaps = await app.api.fetchBudgetSnapshots(widget.budgetId);
-        widget.onLoad(snaps);
-      } catch (_) {
-        widget.onLoad([]);
-      } finally {
-        if (mounted) setState(() => _loading = false);
-      }
-    }
-
-    if (!mounted) return;
-
-    if (snaps.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No previous periods yet'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
-
-    showDialog<void>(
-      context: context,
-      builder: (_) => _SnapshotDialog(snapshots: List.from(snaps.reversed)),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return GestureDetector(
-      onTap: _loading ? null : _show,
+      onTap: () => showPreviousPeriodsSheet(context, budgetId: budgetId),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_loading)
-            SizedBox(
-              width: 11,
-              height: 11,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: cs.primary,
-              ),
-            )
-          else
-            Icon(Icons.history_rounded, size: 13, color: cs.primary),
+          Icon(Icons.history_rounded, size: 13, color: cs.primary),
           const SizedBox(width: 5),
           Text(
             'View previous periods',
@@ -353,307 +191,26 @@ class _ShowHistoryButtonState extends State<_ShowHistoryButton> {
   }
 }
 
-class _SnapshotDialog extends StatefulWidget {
-  const _SnapshotDialog({required this.snapshots});
-
-  /// Ordered oldest → newest (newest is rightmost).
-  final List<BudgetSnapshotDto> snapshots;
-
-  @override
-  State<_SnapshotDialog> createState() => _SnapshotDialogState();
-}
-
-class _SnapshotDialogState extends State<_SnapshotDialog> {
-  late final ScrollController _sc;
-  static const double _cardW = 300;
-  static const double _cardGap = 10;
-
-  @override
-  void initState() {
-    super.initState();
-    _sc = ScrollController();
-    // Scroll to the rightmost (latest) card after first frame.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_sc.hasClients) {
-        _sc.jumpTo(_sc.position.maxScrollExtent);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _sc.dispose();
-    super.dispose();
-  }
-
-  void _scrollBy(double dx) {
-    _sc.animateTo(
-      (_sc.offset + dx).clamp(0, _sc.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
-  }
+/// Explains why the visible categories can add up to less than the total.
+class _DeletedCategoriesNote extends StatelessWidget {
+  const _DeletedCategoriesNote({required this.categories});
+  final List<ArchivedCategoryDto> categories;
 
   @override
   Widget build(BuildContext context) {
+    final spent = categories.fold<double>(
+      0,
+      (sum, c) => sum + (double.tryParse(c.spent) ?? 0),
+    );
+    if (spent == 0) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final step = _cardW + _cardGap;
-
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 40),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  'Previous periods',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                  iconSize: 18,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  style: IconButton.styleFrom(
-                    foregroundColor: cs.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (widget.snapshots.length == 1)
-              _SnapshotCard(snapshot: widget.snapshots.first, fillWidth: true)
-            else
-              SizedBox(
-                height: 130,
-                child: ListView.separated(
-                  controller: _sc,
-                  scrollDirection: Axis.horizontal,
-                  itemCount: widget.snapshots.length,
-                  padding: EdgeInsets.zero,
-                  separatorBuilder: (_, __) => const SizedBox(width: _cardGap),
-                  itemBuilder: (_, i) =>
-                      _SnapshotCard(snapshot: widget.snapshots[i]),
-                ),
-              ),
-            const SizedBox(height: 12),
-            if (widget.snapshots.length > 1)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _NavButton(
-                    icon: Icons.chevron_left_rounded,
-                    onTap: () => _scrollBy(-step),
-                  ),
-                  const SizedBox(width: 8),
-                  _NavButton(
-                    icon: Icons.chevron_right_rounded,
-                    onTap: () => _scrollBy(step),
-                  ),
-                ],
-              ),
-          ],
+    return Padding(
+      padding: const EdgeInsets.only(left: 20, top: 2),
+      child: Text(
+        'Deleted categories · ₹${compactAmount(spent)} spent',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
-      ),
-    );
-  }
-}
-
-class _NavButton extends StatelessWidget {
-  const _NavButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Icon(icon, size: 20, color: cs.onSurfaceVariant),
-      ),
-    );
-  }
-}
-
-class _SnapshotCard extends StatelessWidget {
-  const _SnapshotCard({required this.snapshot, this.fillWidth = false});
-  final BudgetSnapshotDto snapshot;
-  final bool fillWidth;
-
-  String _periodLabel() {
-    final start = snapshot.periodStart != null
-        ? DateTime.parse(snapshot.periodStart!)
-        : null;
-    final end = snapshot.periodEnd != null
-        ? DateTime.parse(
-            snapshot.periodEnd!,
-          ).subtract(const Duration(seconds: 1))
-        : null;
-    if (start == null) return 'Unknown period';
-    final fmt = (DateTime d) => '${_mon(d.month)} ${d.day}';
-    if (end == null) return 'From ${fmt(start)}';
-    return '${fmt(start)} – ${fmt(end)}';
-  }
-
-  static String _mon(int m) => const [
-    '',
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ][m];
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    final estimated = double.tryParse(snapshot.estimated) ?? 0;
-    final spent = double.tryParse(snapshot.spent) ?? 0;
-    final available = double.tryParse(snapshot.fundsAvailable) ?? 0;
-    final hasPlanned = estimated > 0;
-    final pct = hasPlanned ? (spent / estimated).clamp(0.0, 1.0) : 0.0;
-    final overBudget = spent > estimated && hasPlanned;
-    final estimatedColor = AppColors.number;
-    final spentColor = spent == 0 ? cs.onSurfaceVariant : AppColors.loss;
-    final availableColor = available < 0 ? AppColors.loss : AppColors.amount;
-    final barColor = AppColors.loss.withAlpha(200);
-    final dividerColor = cs.outlineVariant.withAlpha(80);
-
-    return Container(
-      width: fillWidth ? double.infinity : 300,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cs.outlineVariant.withAlpha(120)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Period label
-          Text(
-            _periodLabel(),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 10),
-          // ── [Estimated+Spent] · [bar] | [Funds Available] ──────────────
-          // Fixed height matches two _StatRow heights + gap (~48px).
-          SizedBox(
-            height: 48,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _StatRow(
-                        label: 'Estimated',
-                        value: hasPlanned ? compactAmount(estimated) : '—',
-                        valueColor: estimatedColor,
-                      ),
-                      _StatRow(
-                        label: 'Spent',
-                        value: compactAmount(spent),
-                        valueColor: spentColor,
-                      ),
-                    ],
-                  ),
-                ),
-                // Bar fills exactly the 48px height.
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: SizedBox(
-                      width: 10,
-                      child: Stack(
-                        alignment: Alignment.bottomCenter,
-                        children: [
-                          Container(color: cs.surfaceContainerHighest),
-                          FractionallySizedBox(
-                            heightFactor: hasPlanned
-                                ? pct.clamp(0.0, 1.0)
-                                : 0.0,
-                            alignment: Alignment.bottomCenter,
-                            child: Container(color: barColor),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(width: 0.5, height: 48, color: dividerColor),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: _StatColumn(
-                          label: 'Funds',
-                          value: compactAmount(available),
-                          valueColor: availableColor,
-                          icon: Icons.account_balance_wallet_outlined,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // % label below the bar.
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Row(
-              children: [
-                const Expanded(child: SizedBox()),
-                Text(
-                  hasPlanned ? '${(pct * 100).round()}%' : '—',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: overBudget
-                        ? Colors.red.shade700
-                        : cs.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -709,19 +266,6 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
         ? null
         : '${widget.budget.allocationCount} account${widget.budget.allocationCount == 1 ? '' : 's'}';
 
-    // Compute Fixed / Variable breakdown from category list.
-    double fixedEst = 0, fixedSp = 0, varEst = 0, varSp = 0;
-    for (final c in widget.budget.categories) {
-      final est = double.tryParse(c.estimated) ?? 0;
-      final sp = double.tryParse(c.spent) ?? 0;
-      if (c.categoryType == 'fixed') {
-        fixedEst += est;
-        fixedSp += sp;
-      } else {
-        varEst += est;
-        varSp += sp;
-      }
-    }
     final hasCategories = widget.budget.categories.isNotEmpty;
 
     return Card(
@@ -740,7 +284,7 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _StatRow(
+                      BudgetStatRow(
                         label: 'Estimated',
                         value: widget.hasPlanned
                             ? compactAmount(widget.planned)
@@ -748,7 +292,7 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
                         valueColor: estimatedColor,
                       ),
                       const SizedBox(height: 8),
-                      _StatRow(
+                      BudgetStatRow(
                         label: 'Spent',
                         value: compactAmount(widget.spent),
                         valueColor: spentColor,
@@ -783,7 +327,7 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
                   ),
                 ),
                 // Centre: vertical bar
-                _VerticalBar(
+                BudgetVerticalBar(
                   pct: widget.pct,
                   hasPlanned: widget.hasPlanned,
                   overBudget: widget.overBudget,
@@ -812,7 +356,7 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _StatColumn(
+                                    BudgetStatColumn(
                                       label: 'Funds Available',
                                       value: compactAmount(widget.available),
                                       valueColor: availableColor,
@@ -840,11 +384,21 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
             ),
             // ── Fixed / Variable breakdown (expanded) ──────────────────────
             if (_expanded && hasCategories)
-              _BreakdownSection(
-                fixedEst: fixedEst,
-                fixedSp: fixedSp,
-                varEst: varEst,
-                varSp: varSp,
+              BreakdownSection(
+                items: [
+                  for (final c in widget.budget.categories)
+                    (
+                      type: c.categoryType,
+                      estimated: double.tryParse(c.estimated) ?? 0,
+                      spent: double.tryParse(c.spent) ?? 0,
+                    ),
+                  for (final c in widget.budget.archivedCategories)
+                    (
+                      type: c.categoryType,
+                      estimated: 0,
+                      spent: double.tryParse(c.spent) ?? 0,
+                    ),
+                ],
               ),
             // ── Period row (always at the bottom) ──────────────────────────
             _PeriodRow(budget: widget.budget),
@@ -886,109 +440,6 @@ class _ReallocateFundsButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
-    );
-  }
-}
-
-// ── Fixed / Variable breakdown section ───────────────────────────────────────
-
-class _BreakdownSection extends StatelessWidget {
-  const _BreakdownSection({
-    required this.fixedEst,
-    required this.fixedSp,
-    required this.varEst,
-    required this.varSp,
-  });
-
-  final double fixedEst;
-  final double fixedSp;
-  final double varEst;
-  final double varSp;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final muted = cs.onSurfaceVariant;
-
-    final labelStyle = theme.textTheme.labelSmall?.copyWith(color: muted);
-    final typeStyle = theme.textTheme.labelSmall?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
-    final valStyle = theme.textTheme.bodySmall?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
-
-    Widget valueText(double v, {bool isSpent = false}) {
-      final color = isSpent
-          ? (v > 0 ? AppColors.loss : muted)
-          : AppColors.number;
-      return Text(compactAmount(v), style: valStyle?.copyWith(color: color));
-    }
-
-    // Rows = Estimated / Spent  ·  Columns = Fixed / Variable
-    // Mirrors the main card's "Estimated … Spent …" row presentation.
-    const double labelW = 72;
-    const double valueW = 60;
-
-    Widget val(double v, {bool isSpent = false}) {
-      final color = isSpent
-          ? (v > 0 ? AppColors.loss : muted)
-          : AppColors.number;
-      return Text(compactAmount(v), style: valStyle?.copyWith(color: color));
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 10),
-        Container(height: 0.5, color: cs.outlineVariant.withAlpha(100)),
-        const SizedBox(height: 10),
-        // Header row:  [blank]  Fixed  Variable
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(width: labelW),
-            SizedBox(
-              width: valueW,
-              child: Text('Fixed', style: typeStyle),
-            ),
-            const SizedBox(width: 14),
-            SizedBox(
-              width: valueW,
-              child: Text('Variable', style: typeStyle),
-            ),
-          ],
-        ),
-        const SizedBox(height: 7),
-        // Estimated row
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: labelW,
-              child: Text('Estimated', style: labelStyle),
-            ),
-            SizedBox(width: valueW, child: val(fixedEst)),
-            const SizedBox(width: 14),
-            SizedBox(width: valueW, child: val(varEst)),
-          ],
-        ),
-        const SizedBox(height: 5),
-        // Spent row
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: labelW,
-              child: Text('Spent', style: labelStyle),
-            ),
-            SizedBox(width: valueW, child: val(fixedSp, isSpent: true)),
-            const SizedBox(width: 14),
-            SizedBox(width: valueW, child: val(varSp, isSpent: true)),
-          ],
-        ),
-      ],
     );
   }
 }
@@ -1038,9 +489,12 @@ class _ScheduleRow extends StatelessWidget {
           color: muted,
         ),
         const SizedBox(width: 6),
-        Text(
-          _label(),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+        Flexible(
+          child: Text(
+            _label(),
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+          ),
         ),
         const SizedBox(width: 10),
         InkWell(
@@ -1069,7 +523,7 @@ class _ScheduleRow extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             child: Text(
-              'Reset now',
+              'New period',
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: Theme.of(context).colorScheme.primary,
                 fontWeight: FontWeight.w600,
@@ -1080,111 +534,6 @@ class _ScheduleRow extends StatelessWidget {
       ],
     );
   }
-}
-
-// ── Category connector list ───────────────────────────────────────────────────
-
-class _CategoryConnectorList extends StatelessWidget {
-  const _CategoryConnectorList({
-    required this.budgetId,
-    required this.categories,
-  });
-
-  final String budgetId;
-  final List<CategoryDto> categories;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final lineColor = cs.outlineVariant.withAlpha(160);
-
-    return Column(
-      children: [
-        for (int i = 0; i < categories.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ── Connector column ──────────────────────────────────
-                  SizedBox(
-                    width: 20,
-                    child: CustomPaint(
-                      painter: _ConnectorPainter(
-                        isFirst: i == 0,
-                        isLast: i == categories.length - 1,
-                        color: lineColor,
-                      ),
-                    ),
-                  ),
-                  // ── Category card ─────────────────────────────────────
-                  Expanded(
-                    child: _CategoryEstimateCard(
-                      key: ValueKey(
-                        '${categories[i].id}-${categories[i].version}',
-                      ),
-                      budgetId: budgetId,
-                      category: categories[i],
-                    ),
-                  ),
-                  // ── Mirror spacing for visual symmetry ────────────────
-                  const SizedBox(width: 20),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-// ── Connector line painter ────────────────────────────────────────────────────
-
-class _ConnectorPainter extends CustomPainter {
-  _ConnectorPainter({
-    required this.isFirst,
-    required this.isLast,
-    required this.color,
-  });
-
-  final bool isFirst;
-  final bool isLast;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final midX = size.width * 0.5;
-    final midY = size.height * 0.5;
-
-    // Vertical line from top to branch midpoint
-    canvas.drawLine(
-      Offset(midX, isFirst ? midY : 0),
-      Offset(midX, midY),
-      paint,
-    );
-
-    // Vertical line from branch midpoint downward (only if not last)
-    if (!isLast) {
-      canvas.drawLine(Offset(midX, midY), Offset(midX, size.height), paint);
-    }
-
-    // Horizontal branch to the right
-    canvas.drawLine(Offset(midX, midY), Offset(size.width, midY), paint);
-
-    // Small dot at the branch point
-    canvas.drawCircle(Offset(midX, midY), 2.5, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_ConnectorPainter old) =>
-      old.isFirst != isFirst || old.isLast != isLast || old.color != color;
 }
 
 // ── Empty categories hint ─────────────────────────────────────────────────────
@@ -1328,7 +677,8 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
       builder: (ctx) => AlertDialog(
         title: const Text('Delete category?'),
         content: Text(
-          'Delete "${widget.category.name}"? This cannot be undone.',
+          'Delete "${widget.category.name}"? This cannot be undone. '
+          'What was already spent in it still counts.',
         ),
         actions: [
           TextButton(
@@ -1365,7 +715,6 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     final spent = double.tryParse(c.spent) ?? 0;
     final remaining = double.tryParse(c.remaining) ?? 0;
     final estimated = double.tryParse(c.estimated) ?? 0;
-    final remainingColor = remaining < 0 ? Colors.red.shade700 : cs.onSurface;
 
     return Card(
       child: Column(
@@ -1383,7 +732,6 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
                     estimated,
                     spent,
                     remaining,
-                    remainingColor,
                   ),
           ),
         ],
@@ -1398,21 +746,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     double estimated,
     double spent,
     double remaining,
-    Color remainingColor,
   ) {
-    final pct = estimated > 0 ? (spent / estimated).clamp(0.0, 1.0) : 0.0;
-    final overSpent = remaining < 0;
-    final barColor = overSpent ? cs.error : cs.primary;
-
-    final isFixed = c.categoryType == 'fixed';
-    final badgeBg = isFixed
-        ? cs.primaryContainer.withAlpha(180)
-        : Colors.transparent;
-    final badgeFg = isFixed ? cs.onPrimaryContainer : cs.onSurfaceVariant;
-    final badgeBorder = isFixed
-        ? BorderSide.none
-        : BorderSide(color: cs.outlineVariant, width: 0.8);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1433,25 +767,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeBg,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.fromBorderSide(badgeBorder),
-                    ),
-                    child: Text(
-                      isFixed ? 'Fixed' : 'Variable',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 10,
-                        color: badgeFg,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  CategoryTypeBadge(type: c.categoryType),
                 ],
               ),
             ),
@@ -1479,44 +795,10 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
           ],
         ),
         const SizedBox(height: 8),
-        // Stats row — fixed-width chips keep bar at a consistent position
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 66,
-              child: _StatChip(
-                label: 'Estimated',
-                value: compactAmount(estimated),
-                color: cs.primary,
-              ),
-            ),
-            const SizedBox(width: 16),
-            SizedBox(
-              width: 66,
-              child: _StatChip(
-                label: 'Spent',
-                value: compactAmount(spent),
-                color: spent > 0 ? Colors.orange.shade700 : cs.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(width: 16),
-            SizedBox(
-              width: 66,
-              child: _StatChip(
-                label: 'Remaining',
-                value: compactAmount(remaining),
-                color: remainingColor,
-              ),
-            ),
-            const SizedBox(width: 14),
-            _CirclePct(
-              pct: pct,
-              hasEstimated: estimated > 0,
-              overBudget: overSpent,
-              color: Colors.orange.shade300,
-            ),
-          ],
+        CategoryStatsRow(
+          estimated: estimated,
+          spent: spent,
+          remaining: remaining,
         ),
       ],
     );
@@ -1903,255 +1185,6 @@ class _CategoryTypeToggle extends StatelessWidget {
         chip('variable', 'Variable'),
         const SizedBox(width: 8),
         chip('fixed', 'Fixed'),
-      ],
-    );
-  }
-}
-
-// ── Shared stat widgets ───────────────────────────────────────────────────────
-
-class _StatRow extends StatelessWidget {
-  const _StatRow({
-    required this.label,
-    required this.value,
-    required this.valueColor,
-  });
-
-  final String label;
-  final String value;
-  final Color valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: 72,
-          child: Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: valueColor,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatColumn extends StatelessWidget {
-  const _StatColumn({
-    required this.label,
-    required this.value,
-    required this.valueColor,
-    this.subtitle,
-    this.icon,
-  });
-
-  final String label;
-  final String value;
-  final Color valueColor;
-  final String? subtitle;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 11, color: cs.onSurfaceVariant),
-              const SizedBox(width: 3),
-            ],
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: cs.onSurfaceVariant,
-                height: 1.2,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: theme.textTheme.titleMedium?.copyWith(
-            color: valueColor,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        if (subtitle != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            subtitle!,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: cs.onSurfaceVariant.withAlpha(150),
-              fontSize: 9,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _CirclePct extends StatelessWidget {
-  const _CirclePct({
-    required this.pct,
-    required this.hasEstimated,
-    required this.overBudget,
-    required this.color,
-    this.size = 28,
-  });
-
-  final double pct;
-  final bool hasEstimated;
-  final bool overBudget;
-  final Color color;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final label = hasEstimated ? '${(pct * 100).round()}%' : '—';
-    final labelColor = overBudget ? Colors.red.shade700 : cs.onSurfaceVariant;
-
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          CircularProgressIndicator(
-            value: hasEstimated ? pct.clamp(0.0, 1.0) : 0.0,
-            strokeWidth: 3,
-            backgroundColor: cs.surfaceContainerHighest,
-            color: color,
-            strokeCap: StrokeCap.round,
-          ),
-          Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 7,
-                color: labelColor,
-                fontWeight: FontWeight.w700,
-                height: 1,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _VerticalBar extends StatelessWidget {
-  const _VerticalBar({
-    required this.pct,
-    required this.hasPlanned,
-    required this.overBudget,
-    required this.barColor,
-    this.barWidth = 10,
-    this.barHeight = 44,
-  });
-
-  final double pct;
-  final bool hasPlanned;
-  final bool overBudget;
-  final Color barColor;
-  final double barWidth;
-  final double barHeight;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final label = hasPlanned ? '${(pct * 100).round()}%' : '-';
-    final labelColor = overBudget ? Colors.red.shade700 : cs.onSurfaceVariant;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: barWidth,
-          height: barHeight,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(5),
-            child: Stack(
-              alignment: Alignment.bottomCenter,
-              children: [
-                Container(color: cs.surfaceContainerHighest),
-                FractionallySizedBox(
-                  heightFactor: hasPlanned ? pct.clamp(0.0, 1.0) : 0.0,
-                  alignment: Alignment.bottomCenter,
-                  child: Container(color: barColor),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: labelColor,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  const _StatChip({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        Text(
-          value,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
       ],
     );
   }

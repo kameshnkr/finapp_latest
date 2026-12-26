@@ -3,9 +3,7 @@ import { z } from "zod";
 import type { AuthedRequest } from "../middleware/authMiddleware.js";
 import * as budgetService from "../services/budgetService.js";
 import * as budgetCreateService from "../services/budgetCreateService.js";
-import { manuallyResetBudget } from "../services/budgetResetService.js";
-import { pool } from "../db/pool.js";
-import * as snapshotRepo from "../repositories/budgetSnapshotRepository.js";
+import * as budgetPeriodService from "../services/budgetPeriodService.js";
 
 // ---------------------------------------------------------------------------
 // Shared sub-schemas
@@ -57,6 +55,11 @@ const createBudgetSchema = z
     (b) => b.reset_type !== "scheduled" || !!b.reset_schedule,
     { message: "reset_schedule is required when reset_type is 'scheduled'" }
   );
+
+const resetSchema = z.object({
+  /** First day of the new period (YYYY-MM-DD). Defaults to today. */
+  startDate: z.string().date().optional(),
+});
 
 const reallocateSchema = z.object({
   fromBudgetId: z.string().transform((s) => BigInt(s)),
@@ -117,23 +120,16 @@ export async function create(req: AuthedRequest, res: Response): Promise<void> {
   res.status(201).json({ budget: result });
 }
 
-export async function listSnapshots(req: AuthedRequest, res: Response): Promise<void> {
+export async function listPeriods(req: AuthedRequest, res: Response): Promise<void> {
   const budgetId = BigInt(req.params.id);
-  const rows = await snapshotRepo.listSnapshots(pool, req.userId, budgetId);
-  const snapshots = rows.map((r) => ({
-    id: r.id.toString(),
-    estimated: r.estimated,
-    spent: r.spent,
-    fundsAvailable: r.funds_available,
-    periodStart: r.period_start?.toISOString() ?? null,
-    periodEnd: r.period_end?.toISOString() ?? null,
-  }));
-  res.json({ snapshots });
+  const periods = await budgetPeriodService.listPreviousPeriods(req.userId, budgetId);
+  res.json({ periods });
 }
 
 export async function resetBudget(req: AuthedRequest, res: Response): Promise<void> {
   const budgetId = BigInt(req.params.id);
-  await manuallyResetBudget(req.userId, budgetId);
+  const body = resetSchema.parse(req.body ?? {});
+  await budgetPeriodService.startNewPeriod(req.userId, budgetId, body.startDate);
   res.json({ ok: true });
 }
 

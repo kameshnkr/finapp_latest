@@ -65,6 +65,19 @@ class AppController extends ChangeNotifier {
   late DateTime _rangeFrom;
   late DateTime _rangeTo;
 
+  /// Whether the range was chosen to end "now" rather than on a past day.
+  bool _rangeEndsNow = true;
+
+  /// Moves a range ending "now" forward, so a draft added after midnight isn't
+  /// left out of a list opened the day before.
+  void _keepRangeCurrent() {
+    if (!_rangeEndsNow) return;
+    final behind = DateTime.now().toUtc().difference(_rangeTo);
+    if (behind.isNegative) return;
+    _rangeFrom = _rangeFrom.add(behind);
+    _rangeTo = _rangeTo.add(behind);
+  }
+
   /// Convenience accessors used by existing page widgets.
   List<TransactionDto> get drafts => draftsPage.items;
   List<TransactionDto> get settled => settledPage.items;
@@ -121,6 +134,7 @@ class AppController extends ChangeNotifier {
   Future<void> refreshAll() async {
     // Freeze the "to" boundary for this session window.
     _rangeTo = DateTime.now().toUtc();
+    _rangeEndsNow = true;
     _rangeFrom = _rangeTo.subtract(const Duration(days: 365));
     loading = true;
     notifyListeners();
@@ -167,6 +181,7 @@ class AppController extends ChangeNotifier {
   /// Reloads only the drafts list — use after actions that cannot affect settled
   /// (e.g. creating a draft).
   Future<void> refreshDraftsOnly() async {
+    _keepRangeCurrent();
     loading = true;
     notifyListeners();
     try {
@@ -271,6 +286,8 @@ class AppController extends ChangeNotifier {
   Future<void> setDateRange(DateTime from, DateTime to) async {
     _rangeFrom = from.toUtc();
     _rangeTo = to.toUtc();
+    _rangeEndsNow =
+        DateTime.now().difference(to) < const Duration(minutes: 1);
     loading = true;
     notifyListeners();
     try {
@@ -281,8 +298,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> resetBudget(String budgetId) async {
-    await _api.resetBudget(budgetId);
+  Future<void> resetBudget(String budgetId, {String? startDate}) async {
+    await _api.resetBudget(budgetId, startDate: startDate);
     // Quiet refresh — don't toggle loading flag to avoid global loading bars
     try {
       accounts = await _api.fetchAccounts();

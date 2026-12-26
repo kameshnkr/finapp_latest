@@ -2,25 +2,35 @@ import { pool } from "../db/pool.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
-import { recalcBudgetAggregates } from "./bootstrapService.js";
-import { resetExpiredBudgets, computeCurrentPeriod } from "./budgetResetService.js";
+import * as periodRepo from "../repositories/budgetPeriodRepository.js";
+import {
+  applyScheduleChange,
+  ensurePeriods,
+  loadActivePeriods,
+  lockBudget,
+} from "./budgetPeriodService.js";
+import { startOfDayIso, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
+import { subtractMoney, sumMoney } from "../utils/money.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
-export async function listBudgetsWithCategories(userId: bigint) {
-  // Lazy reset: advance any expired scheduled budgets before reading
-  await resetExpiredBudgets(userId);
-
+export async function listBudgetsWithCategories(
+  userId: bigint,
+  today: CalendarDate = todayForUser()
+) {
   const budgets = await budgetRepo.listBudgets(pool, userId);
   if (budgets.length === 0) return [];
+
+  // Starts any scheduled period that has come due before reading
+  const periods = await loadActivePeriods(userId, budgets, today);
 
   const budgetIds = budgets.map((b) => b.id);
 
   // Batch-fetch everything needed in parallel (4 queries regardless of budget count)
-  const [allCats, estimatedByBudget, fundsByBudget, allocationCountByBudget] =
+  const [allCats, spentByPeriod, fundsByBudget, allocationCountByBudget] =
     await Promise.all([
       categoryRepo.listCategoriesForBudgets(pool, budgetIds),
-      categoryRepo.sumEstimatedForBudgets(pool, budgetIds),
+      periodRepo.sumSpentByCategory(pool, [...periods.values()].map((p) => p.id)),
       allocationRepo.sumAllocationsForBudgets(pool, budgetIds),
       allocationRepo.countAllocationsForBudgets(pool, budgetIds),
     ]);
@@ -36,33 +46,47 @@ export async function listBudgetsWithCategories(userId: bigint) {
   return budgets.map((b) => {
     const key = b.id.toString();
     const cats = catsByBudget.get(key) ?? [];
+    const period = periods.get(key)!;
+    const spent = spentByPeriod.get(period.id.toString()) ?? new Map<string, string>();
+    const spentOf = (c: (typeof cats)[number]) => spent.get(c.id.toString()) ?? "0.00";
+    const visible = cats.filter((c) => !c.archived_at);
     return {
       id: key,
       name: b.name,
       resetType: b.reset_type,
       resetSchedule: b.reset_schedule ?? null,
-      periodStart: b.period_start?.toISOString() ?? null,
-      periodEnd: b.period_end?.toISOString() ?? null,
-      // Derived at read time — source of truth
-      estimated: estimatedByBudget.get(key) ?? "0",
-      spent: b.spent,
+      periodStart: period.start_date ? startOfDayIso(period.start_date) : null,
+      periodEnd: period.end_date ? startOfDayIso(period.end_date) : null,
+      // Everything below is derived at read time
+      estimated: sumMoney(visible.map((c) => c.estimated)),
+      spent: sumMoney(spent.values()),
       fundsAvailable: fundsByBudget.get(key) ?? "0",
       allocationCount: allocationCountByBudget.get(key) ?? 0,
       categoryOrder: b.category_order,
       version: b.version,
       createdAt: b.created_at.toISOString(),
       updatedAt: b.updated_at.toISOString(),
-      categories: cats.map((c) => ({
+      categories: visible.map((c) => ({
         id: c.id.toString(),
         name: c.name,
         estimated: c.estimated,
-        spent: c.spent,
-        remaining: c.remaining,
+        spent: spentOf(c),
+        remaining: subtractMoney(c.estimated, spentOf(c)),
         categoryType: c.category_type,
         version: c.version,
         createdAt: c.created_at.toISOString(),
         updatedAt: c.updated_at.toISOString(),
       })),
+      // Deleted categories: hidden, but still named on old transactions and
+      // still part of `spent` for the period they were used in
+      archivedCategories: cats
+        .filter((c) => c.archived_at)
+        .map((c) => ({
+          id: c.id.toString(),
+          name: c.name,
+          categoryType: c.category_type,
+          spent: spentOf(c),
+        })),
     };
   });
 }
@@ -75,30 +99,32 @@ export async function updateBudgetMeta(
     resetType: ResetType;
     resetSchedule: ResetSchedule | null;
     version: number;
-  }
+  },
+  today: CalendarDate = todayForUser()
 ) {
-  let periodStart: Date | null = null;
-  let periodEnd: Date | null = null;
-
-  if (body.resetType === "scheduled" && body.resetSchedule) {
-    const period = computeCurrentPeriod(body.resetSchedule, new Date());
-    periodStart = period.start;
-    periodEnd = period.end;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const budget = await lockBudget(client, userId, budgetId);
+    await applyScheduleChange(client, budget, body, today);
+    const row = await budgetRepo.updateBudgetMeta(
+      client,
+      userId,
+      budgetId,
+      body.name,
+      body.resetType,
+      body.resetType === "scheduled" ? body.resetSchedule : null,
+      body.version
+    );
+    if (!row) throw new HttpError(404, "Budget not found or version conflict");
+    await client.query("COMMIT");
+    return row;
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
   }
-
-  const row = await budgetRepo.updateBudgetMeta(
-    pool,
-    userId,
-    budgetId,
-    body.name,
-    body.resetType,
-    body.resetSchedule,
-    periodStart,
-    periodEnd,
-    body.version
-  );
-  if (!row) throw new HttpError(404, "Budget not found or version conflict");
-  return row;
 }
 
 export async function upsertCategory(
@@ -110,13 +136,14 @@ export async function upsertCategory(
     estimated: string;
     version?: number;
     categoryType: string;
-  }
+  },
+  today: CalendarDate = todayForUser()
 ) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const b = await budgetRepo.getBudgetForUser(client, userId, budgetId);
-    if (!b) throw new HttpError(404, "Budget not found");
+    // Close any period that has ended first, so it keeps the old estimates
+    await ensurePeriods(client, await lockBudget(client, userId, budgetId), today);
 
     if (body.id) {
       const row = await categoryRepo.updateCategoryNameAndEstimated(
@@ -133,7 +160,6 @@ export async function upsertCategory(
       await categoryRepo.insertCategory(client, budgetId, body.name, body.estimated, body.categoryType);
     }
 
-    await recalcBudgetAggregates(client, budgetId);
     await client.query("COMMIT");
     return { ok: true };
   } catch (e) {
@@ -147,16 +173,15 @@ export async function upsertCategory(
 export async function deleteCategory(
   userId: bigint,
   budgetId: bigint,
-  categoryId: bigint
+  categoryId: bigint,
+  today: CalendarDate = todayForUser()
 ) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const b = await budgetRepo.getBudgetForUser(client, userId, budgetId);
-    if (!b) throw new HttpError(404, "Budget not found");
-    const ok = await categoryRepo.deleteCategory(client, budgetId, categoryId);
+    await ensurePeriods(client, await lockBudget(client, userId, budgetId), today);
+    const ok = await categoryRepo.archiveCategory(client, budgetId, categoryId);
     if (!ok) throw new HttpError(404, "Category not found");
-    await recalcBudgetAggregates(client, budgetId);
     await client.query("COMMIT");
     return { ok: true };
   } catch (e) {

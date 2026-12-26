@@ -34,13 +34,13 @@ export async function ensureDefaultDataForUser(userId: bigint): Promise<void> {
     await ensureDisplayOrder(client, userId, [axis.id, hdfc.id]);
 
     const monthly = await budgetRepo.insertBudget(
-      client, userId, "Monthly Budget", "manual", null, null, null
+      client, userId, "Monthly Budget", "manual", null
     );
     const travel = await budgetRepo.insertBudget(
-      client, userId, "Travel Budget", "manual", null, null, null
+      client, userId, "Travel Budget", "manual", null
     );
     const home = await budgetRepo.insertBudget(
-      client, userId, "Home Renovation Budget", "manual", null, null, null
+      client, userId, "Home Renovation Budget", "manual", null
     );
 
     for (const b of [monthly, travel, home]) {
@@ -68,16 +68,4 @@ export async function ensureDefaultDataForUser(userId: bigint): Promise<void> {
   } finally {
     client.release();
   }
-}
-
-/**
- * Recomputes the budget's stored `spent` aggregate from its categories.
- * estimated and funds_available are no longer stored; they are derived at read time.
- */
-export async function recalcBudgetAggregates(
-  client: PoolClient,
-  budgetId: bigint
-): Promise<void> {
-  const spent = await categoryRepo.sumCategorySpent(client, budgetId);
-  await budgetRepo.updateBudgetSpent(client, budgetId, spent);
 }

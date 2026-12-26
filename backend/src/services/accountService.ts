@@ -5,6 +5,7 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import type { AccountRow } from "../repositories/accountRepository.js";
 import type { Direction } from "../types/domain.js";
+import { todayForUser } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
 
 export async function listAccountsWithAllocations(userId: bigint) {
@@ -246,10 +247,11 @@ export async function adjustAccountBalance(
     // One record per distribution destination so the user can see exactly
     // where the balance change was absorbed.
     const direction: Direction = delta > 0 ? "credit" : "debit";
+    const today = todayForUser();
 
     if (unallocAmt > 0.005) {
       await txRepo.insertBalanceAdjustmentTx(
-        client, userId, accountId, direction, unallocAmt.toFixed(2), null
+        client, userId, accountId, direction, unallocAmt.toFixed(2), null, today
       );
     }
 
@@ -257,7 +259,7 @@ export async function adjustAccountBalance(
       const amt = parseFloat(d.amount);
       if (amt > 0.005) {
         await txRepo.insertBalanceAdjustmentTx(
-          client, userId, accountId, direction, d.amount, d.budgetId
+          client, userId, accountId, direction, d.amount, d.budgetId, today
         );
       }
     }

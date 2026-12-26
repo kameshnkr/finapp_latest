@@ -345,6 +345,9 @@ class _SettledCardState extends State<_SettledCard> {
       for (final c in b.categories) {
         if (c.id == lookupId) return c.name;
       }
+      for (final c in b.archivedCategories) {
+        if (c.id == lookupId) return c.name;
+      }
     }
     return lookupId;
   }
@@ -765,10 +768,16 @@ class _EditBody extends StatelessWidget {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: categoryId,
-                items: budget!.categories
-                    .map((c) =>
-                        DropdownMenuItem(value: c.id, child: Text(c.name)))
-                    .toList(),
+                items: [
+                  ...budget!.categories.map((c) =>
+                      DropdownMenuItem(value: c.id, child: Text(c.name))),
+                  // A deleted category stays selectable only where it is
+                  // already in use.
+                  ...budget!.archivedCategories
+                      .where((c) => c.id == tx.categoryId)
+                      .map((c) => DropdownMenuItem(
+                          value: c.id, child: Text('${c.name} (deleted)'))),
+                ],
                 onChanged: onCategoryChanged,
                 decoration: const InputDecoration(
                     labelText: 'Category', isDense: true),

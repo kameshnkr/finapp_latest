@@ -9,6 +9,7 @@ import '../../core/snack_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import '../../utils/period_labels.dart';
 // ── Date-section helpers ───────────────────────────────────────────────────────
 
 class _DateHeader {
@@ -283,7 +284,7 @@ class _DraftsPageState extends State<DraftsPage> {
     // chose Unallocated; otherwise the budget step hasn't been completed yet.
     if (t == 'transfer' && _budgetId == null && !_isUnallocated) return;
     try {
-      await app.api.settle(
+      final periods = await app.api.settle(
         transactionIds: ids,
         transactionType: t,
         budgetId: _budgetId,
@@ -291,7 +292,12 @@ class _DraftsPageState extends State<DraftsPage> {
       );
       await app.refreshAll();
       if (!mounted) return;
-      showTopSnack(context, 'Settled');
+      final message = settledMessage(periods);
+      showTopSnack(
+        context,
+        message,
+        visible: Duration(milliseconds: message == 'Settled' ? 1200 : 3000),
+      );
       _afterSuccess();
     } catch (e) {
       if (!mounted) return;

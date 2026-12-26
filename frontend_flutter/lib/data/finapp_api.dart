@@ -77,6 +77,7 @@ class FinappApi {
     required String direction,
     required String amount,
     String? note,
+    String? transactionDate,
   }) async {
     final j =
         await _client.postJson(
@@ -86,27 +87,35 @@ class FinappApi {
                 'direction': direction,
                 'amount': amount,
                 'note': note,
+                'transactionDate': ?transactionDate,
               },
             )
             as Map<String, dynamic>;
     return TransactionDto.fromJson(j['transaction'] as Map<String, dynamic>);
   }
 
-  Future<void> settle({
+  /// Returns the budget periods the transactions landed in (empty for transfers
+  /// and when no budget is chosen).
+  Future<List<SettledPeriodDto>> settle({
     required List<String> transactionIds,
     required String transactionType,
     String? budgetId,
     String? categoryId,
   }) async {
-    await _client.postJson(
-      '/api/transactions/settle',
-      body: {
-        'transactionIds': transactionIds,
-        'transactionType': transactionType,
-        if (budgetId != null) 'budgetId': budgetId,
-        if (categoryId != null) 'categoryId': categoryId,
-      },
-    );
+    final j =
+        await _client.postJson(
+              '/api/transactions/settle',
+              body: {
+                'transactionIds': transactionIds,
+                'transactionType': transactionType,
+                if (budgetId != null) 'budgetId': budgetId,
+                if (categoryId != null) 'categoryId': categoryId,
+              },
+            )
+            as Map<String, dynamic>;
+    return (j['periods'] as List<dynamic>? ?? [])
+        .map((e) => SettledPeriodDto.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   Future<TransactionDto> updateSettled(
@@ -206,15 +215,19 @@ class FinappApi {
     await _client.deletePath('/api/budgets/$budgetId/categories/$categoryId');
   }
 
-  Future<void> resetBudget(String budgetId) async {
-    await _client.postEmpty('/api/budgets/$budgetId/reset');
+  /// Starts a new period on [startDate] (YYYY-MM-DD), or today when omitted.
+  Future<void> resetBudget(String budgetId, {String? startDate}) async {
+    await _client.postJson(
+      '/api/budgets/$budgetId/reset',
+      body: {'startDate': ?startDate},
+    );
   }
 
-  Future<List<BudgetSnapshotDto>> fetchBudgetSnapshots(String budgetId) async {
-    final data = await _client.getJson('/api/budgets/$budgetId/snapshots');
-    final list = data['snapshots'] as List<dynamic>;
+  Future<List<BudgetPeriodDto>> fetchBudgetPeriods(String budgetId) async {
+    final data = await _client.getJson('/api/budgets/$budgetId/periods');
+    final list = data['periods'] as List<dynamic>;
     return list
-        .map((e) => BudgetSnapshotDto.fromJson(e as Map<String, dynamic>))
+        .map((e) => BudgetPeriodDto.fromJson(e as Map<String, dynamic>))
         .toList();
   }
 

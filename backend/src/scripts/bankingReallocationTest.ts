@@ -114,9 +114,9 @@ async function main(): Promise<void> {
   // ═══════════════════════════════════════════════════════════════════════
   console.log("1. Reduce scenario (Budget1 100rs -> 80rs, split 10rs/10rs to Budget2/Budget3)");
 
-  const budget1 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget1", "manual", null, null, null);
-  const budget2 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget2", "manual", null, null, null);
-  const budget3 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget3", "manual", null, null, null);
+  const budget1 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget1", "manual", null);
+  const budget2 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget2", "manual", null);
+  const budget3 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget3", "manual", null);
 
   await allocationRepo.upsertAllocation(pool, account1.id, budget1.id, "60.00");
   await allocationRepo.upsertAllocation(pool, account2.id, budget1.id, "40.00");
@@ -187,9 +187,9 @@ async function main(): Promise<void> {
   // ═══════════════════════════════════════════════════════════════════════
   console.log("\n2. Increase scenario (Budget5 200rs -> 250rs, 25rs/25rs pulled from Budget4/Budget6)");
 
-  const budget4 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget4", "manual", null, null, null);
-  const budget5 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget5", "manual", null, null, null);
-  const budget6 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget6", "manual", null, null, null);
+  const budget4 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget4", "manual", null);
+  const budget5 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget5", "manual", null);
+  const budget6 = await budgetRepo.insertBudget(pool, owner.id, "TestBudget6", "manual", null);
 
   // Budget4: 30+70=100rs. Budget5: 80+120=200rs. Budget6: 100+200=300rs.
   await allocationRepo.upsertAllocation(pool, account1.id, budget4.id, "30.00");
@@ -354,8 +354,8 @@ async function main(): Promise<void> {
     "Budgets not found"
   );
 
-  const otherBudgetFrom = await budgetRepo.insertBudget(pool, other.id, "OtherUserBudgetFrom", "manual", null, null, null);
-  const otherBudgetTo = await budgetRepo.insertBudget(pool, other.id, "OtherUserBudgetTo", "manual", null, null, null);
+  const otherBudgetFrom = await budgetRepo.insertBudget(pool, other.id, "OtherUserBudgetFrom", "manual", null);
+  const otherBudgetTo = await budgetRepo.insertBudget(pool, other.id, "OtherUserBudgetTo", "manual", null);
   await assertThrowsHttp(
     "5b. otherUser cannot move owner's account even between two of otherUser's OWN Budgets " +
       "(account ownership check catches it, independent of the Budget-ownership check)",

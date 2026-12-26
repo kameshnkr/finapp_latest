@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { USER_TIMEZONE } from "../config/constants.js";
 import { nextId } from "../utils/id.js";
 import type { Direction, TransactionType, TxStatus } from "../types/domain.js";
 
@@ -31,16 +32,17 @@ export async function insertDraft(
   accountId: bigint,
   direction: Direction,
   amount: string,
-  note: string | null
+  note: string | null,
+  transactionDate: string // YYYY-MM-DD
 ): Promise<TransactionRow> {
   const id = nextId();
   const r = await client.query<TransactionRow>(
     `INSERT INTO transactions (
        id, user_id, account_id, direction, amount, status, source, note, transaction_date
-     ) VALUES ($1, $2, $3, $4, $5::numeric, 'draft', 'manual', $6, CURRENT_DATE)
+     ) VALUES ($1, $2, $3, $4, $5::numeric, 'draft', 'manual', $6, $7::date)
      RETURNING id, user_id, account_id, budget_id, category_id, direction, amount::text, status, source,
        transaction_type, description, description_readable, note, settled_at, transaction_date, fingerprint, statement_seq, version, created_at, updated_at`,
-    [id, userId, accountId, direction, amount, note]
+    [id, userId, accountId, direction, amount, note, transactionDate]
   );
   return r.rows[0]!;
 }
@@ -77,8 +79,8 @@ export async function listTransactionsPaged(
   const { userId, status, from, to, limit, cursorDate, cursorId } = params;
   const hasCursor = cursorDate !== undefined && cursorId !== undefined;
   const fetchLimit = limit + 1;
-  // from/to arrive as full ISO timestamptz strings from the frontend;
-  // cast to ::date to match the DATE-typed transaction_date column.
+  // from/to arrive as full ISO timestamptz strings from the frontend; compare
+  // them as calendar days in the user's timezone, like transaction_date itself.
   const cursorClause = hasCursor
     ? `AND (transaction_date, id) < ($4::date, $5::bigint)`
     : "";
@@ -89,8 +91,8 @@ export async function listTransactionsPaged(
      FROM transactions
      WHERE user_id = $1
        AND status = ${statusLiteral}
-       AND transaction_date >= $2::timestamptz::date
-       AND transaction_date <= $3::timestamptz::date
+       AND transaction_date >= ($2::timestamptz AT TIME ZONE '${USER_TIMEZONE}')::date
+       AND transaction_date <= ($3::timestamptz AT TIME ZONE '${USER_TIMEZONE}')::date
        ${cursorClause}
      ORDER BY transaction_date DESC, statement_seq DESC NULLS LAST, id DESC
      LIMIT $${hasCursor ? 6 : 4}`,
@@ -231,7 +233,8 @@ export async function insertBalanceAdjustmentTx(
   accountId: bigint,
   direction: Direction,
   amount: string,
-  budgetId: bigint | null
+  budgetId: bigint | null,
+  transactionDate: string // YYYY-MM-DD
 ): Promise<void> {
   const id = nextId();
   await client.query(
@@ -239,8 +242,8 @@ export async function insertBalanceAdjustmentTx(
        id, user_id, account_id, budget_id, direction, amount, status, source,
        transaction_type, settled_at, transaction_date
      ) VALUES ($1, $2, $3, $4, $5, $6::numeric, 'settled', 'manual',
-       'balance_adjustment', now(), CURRENT_DATE)`,
-    [id, userId, accountId, budgetId, direction, amount]
+       'balance_adjustment', now(), $7::date)`,
+    [id, userId, accountId, budgetId, direction, amount, transactionDate]
   );
 }
 

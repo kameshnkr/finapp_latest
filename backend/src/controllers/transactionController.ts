@@ -10,6 +10,8 @@ const draftSchema = z.object({
   direction: z.enum(["debit", "credit"]),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   note: z.string().nullable().optional(),
+  /** YYYY-MM-DD. Defaults to today. */
+  transactionDate: z.string().date().optional(),
 });
 
 const settleSchema = z.object({
@@ -104,7 +106,8 @@ export async function createDraft(
     body.accountId,
     body.direction,
     body.amount,
-    body.note ?? null
+    body.note ?? null,
+    body.transactionDate
   );
   res.status(201).json({ transaction: txQuery.serializeTx(row) });
 }
@@ -124,14 +127,14 @@ export async function settle(req: AuthedRequest, res: Response): Promise<void> {
     }
   }
 
-  await txService.settleDrafts(
+  const periods = await txService.settleDrafts(
     req.userId,
     body.transactionIds,
     body.transactionType,
     budgetId,
     categoryId
   );
-  res.json({ ok: true });
+  res.json({ ok: true, periods });
 }
 
 export async function updateSettled(
