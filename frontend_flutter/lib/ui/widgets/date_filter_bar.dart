@@ -1,414 +1,637 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
+import '../../core/snack_utils.dart';
+import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 
-/// Small filter icon + active-range label shown at the top-right of a page.
-/// Tapping opens the full [DateRangeFilterSheet].
-class FilterRow extends StatelessWidget {
-  const FilterRow({super.key, required this.app});
-  final AppController app;
+const _monthNames = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
 
-  static const _presets = [30, 90, 365];
+String _rangeLabel(DateTime from, DateTime to) {
+  String day(DateTime d) => '${d.day} ${_monthNames[d.month - 1]}';
+  final start = from.year == to.year ? day(from) : '${day(from)} ${from.year}';
+  return '$start – ${day(to)} ${to.year}';
+}
 
-  bool _isDefault() {
-    for (final days in _presets) {
-      final expected = app.rangeTo.subtract(Duration(days: days));
-      if (expected.difference(app.rangeFrom).abs() < const Duration(hours: 2)) {
-        return true;
-      }
-    }
-    return false;
-  }
+/// The first year the date wheels offer.
+const earliestFilterYear = 2020;
 
-  String _label() {
-    final f = app.rangeFrom.toLocal();
-    final t = app.rangeTo.toLocal();
-    const m = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    final fromStr = f.year == t.year
-        ? '${f.day} ${m[f.month - 1]}'
-        : '${f.day} ${m[f.month - 1]} ${f.year}';
-    return '$fromStr – ${t.day} ${m[t.month - 1]} ${t.year}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isCustom = !_isDefault();
-    final iconColor = isCustom ? cs.primary : cs.onSurfaceVariant.withAlpha(160);
-
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: () => showDateRangeFilterSheet(context, app),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isCustom) ...[
-                    Text(
-                      _label(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: cs.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Icon(
-                    Icons.filter_alt_rounded,
-                    size: 16,
-                    color: iconColor,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+/// Applies [filters] and tells the user if that fails.
+Future<void> applyFilterSelection(
+    BuildContext context, AppController app, FilterSelection filters) async {
+  final range = filters.range;
+  try {
+    await app.applyFilters(
+      from: range?.start,
+      to: range == null
+          ? null
+          : DateTime(
+              range.end.year, range.end.month, range.end.day, 23, 59, 59),
+      filter: filters.filter,
     );
+  } catch (_) {
+    if (context.mounted) {
+      showTopSnack(context, "Couldn't load. Filters not changed.");
+    }
   }
 }
 
-/// Compact horizontal date-range selector.
-///
-/// Presets (30D / 90D / 1Y) apply immediately.
-/// The custom chip opens a bottom-sheet date picker with an
-/// "Apply" button at the bottom-right for easy mobile access.
-class DateFilterBar extends StatelessWidget {
-  const DateFilterBar({super.key});
+/// Filter icon at the top right of a transaction list, with the active filters
+/// and a clear button next to it. Tapping opens the [TransactionFilterSheet].
+class FilterRow extends StatelessWidget {
+  const FilterRow({
+    super.key,
+    required this.app,
+    this.showBudgets = false,
+    this.onChanged,
+  });
 
-  static const _presets = [
-    (label: '30D', days: 30),
-    (label: '90D', days: 90),
-    (label: '1Y', days: 365),
-  ];
+  final AppController app;
 
-  bool _isPreset(DateTime from, DateTime to, int days) {
-    final expected = to.subtract(Duration(days: days));
-    return expected.difference(from).abs() < const Duration(hours: 2);
+  /// Adds the budget and category filters. Drafts don't have either yet.
+  final bool showBudgets;
+
+  /// Called when other filters start loading.
+  final VoidCallback? onChanged;
+
+  String _label() {
+    final parts = <String>[];
+    final filter = app.filter;
+    void addNames(List<String> names, String plural) {
+      if (names.length == 1) parts.add(names.first);
+      if (names.length > 1) parts.add('${names.length} $plural');
+    }
+
+    addNames([
+      for (final a in app.accounts)
+        if (filter.accountIds.contains(a.id)) a.name,
+    ], 'accounts');
+    if (showBudgets && filter.budgetId == TransactionFilter.unallocated) {
+      parts.add('Unallocated');
+    } else if (showBudgets) {
+      for (final b in app.budgets.where((b) => b.id == filter.budgetId)) {
+        parts.add(b.name);
+        addNames([
+          for (final c in b.categories)
+            if (filter.categoryIds.contains(c.id)) c.name,
+          for (final c in b.archivedCategories)
+            if (filter.categoryIds.contains(c.id)) c.name,
+        ], 'categories');
+      }
+    }
+    if (!app.isDefaultRange) {
+      parts.add(_rangeLabel(app.rangeFrom.toLocal(), app.rangeTo.toLocal()));
+    }
+    return parts.join(' · ');
   }
 
-  String _formatRange(DateTime fromUtc, DateTime toUtc) {
-    final f = fromUtc.toLocal();
-    final t = toUtc.toLocal();
-    const m = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    final fromStr = f.year == t.year
-        ? '${f.day} ${m[f.month - 1]}'
-        : '${f.day} ${m[f.month - 1]} ${f.year}';
-    final toStr = '${t.day} ${m[t.month - 1]} ${t.year}';
-    return '$fromStr – $toStr';
+  Future<void> _apply(BuildContext context, FilterSelection filters) async {
+    final loaded = applyFilterSelection(context, app, filters);
+    onChanged?.call();
+    await loaded;
   }
 
-  Future<void> _pickCustomRange(BuildContext context, AppController app) async {
-    final result = await showModalBottomSheet<DateTimeRange>(
+  Future<void> _openSheet(BuildContext context) async {
+    final filters = await showModalBottomSheet<FilterSelection>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => DateRangeFilterSheet(
-        initialFrom: app.rangeFrom.toLocal(),
-        initialTo: app.rangeTo.toLocal(),
+      builder: (_) => TransactionFilterSheet(
+        accounts: app.accounts,
+        budgets: showBudgets ? app.budgets : null,
+        initial: (
+          range: app.isDefaultRange
+              ? null
+              : DateTimeRange(
+                  start: app.rangeFrom.toLocal(),
+                  end: app.rangeTo.toLocal(),
+                ),
+          filter: app.filter,
+        ),
       ),
     );
-    if (result != null) {
-      final newTo = DateTime(
-        result.end.year, result.end.month, result.end.day, 23, 59, 59,
-      ).toUtc();
-      app.setDateRange(result.start.toUtc(), newTo);
-    }
+    if (filters != null && context.mounted) await _apply(context, filters);
   }
 
   @override
   Widget build(BuildContext context) {
-    final app = context.watch<AppController>();
-    final from = app.rangeFrom;
-    final to = app.rangeTo;
-    final anyPreset = _presets.any((p) => _isPreset(from, to, p.days));
+    final cs = Theme.of(context).colorScheme;
+    final label = _label();
+    final active = label.isNotEmpty;
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          ..._presets.map((p) {
-            final active = _isPreset(from, to, p.days);
-            return Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: FilterChip(
-                label: Text(p.label),
-                selected: active,
-                showCheckmark: false,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) {
-                  final newTo = DateTime.now().toUtc();
-                  final newFrom = newTo.subtract(Duration(days: p.days));
-                  app.setDateRange(newFrom, newTo);
-                },
+          Flexible(
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _openSheet(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (active) ...[
+                        Flexible(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: cs.primary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Icon(
+                        Icons.filter_alt_rounded,
+                        size: 16,
+                        color: active
+                            ? cs.primary
+                            : cs.onSurfaceVariant.withAlpha(160),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            );
-          }),
-          FilterChip(
-            avatar: const Icon(Icons.calendar_month_outlined, size: 14),
-            label: Text(anyPreset ? 'Custom' : _formatRange(from, to)),
-            selected: !anyPreset,
-            showCheckmark: false,
-            visualDensity: VisualDensity.compact,
-            onSelected: (_) => _pickCustomRange(context, app),
+            ),
           ),
+          if (active)
+            Tooltip(
+              message: 'Clear filters',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _apply(
+                  context,
+                  (range: null, filter: const TransactionFilter()),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-// ── Date range bottom sheet ────────────────────────────────────────────────────
+// ── Filter bottom sheet ────────────────────────────────────────────────────────
+
+/// A null range is the default one, the last 12 months.
+typedef FilterSelection = ({DateTimeRange? range, TransactionFilter filter});
 
 /// A named quick-select preset that resolves to a concrete [DateTimeRange].
 class _QuickPreset {
-  const _QuickPreset(this.label, this.resolve);
+  const _QuickPreset(this.label, this.start, this.end);
   final String label;
-  final DateTimeRange Function() resolve;
+  final DateTime start;
+  final DateTime end;
 }
 
-List<_QuickPreset> _buildQuickPresets() {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-
-  DateTime firstOfMonth(int year, int month) => DateTime(year, month, 1);
-  DateTime lastOfMonth(int year, int month) =>
-      DateTime(year, month + 1, 1).subtract(const Duration(days: 1));
-
+List<_QuickPreset> _buildQuickPresets(DateTime today) {
+  final y = today.year;
+  final m = today.month;
+  // DateTime rolls months and days over by itself: month 0 is last December,
+  // day 0 is the last day of the month before.
   return [
-    _QuickPreset('This Month', () => DateTimeRange(
-      start: firstOfMonth(today.year, today.month),
-      end: today,
-    )),
-    _QuickPreset('Last Month', () {
-      final y = today.month == 1 ? today.year - 1 : today.year;
-      final m = today.month == 1 ? 12 : today.month - 1;
-      return DateTimeRange(start: firstOfMonth(y, m), end: lastOfMonth(y, m));
-    }),
-    _QuickPreset('Last 3 Months', () => DateTimeRange(
-      start: today.subtract(const Duration(days: 90)),
-      end: today,
-    )),
-    _QuickPreset('Last 6 Months', () => DateTimeRange(
-      start: today.subtract(const Duration(days: 180)),
-      end: today,
-    )),
-    _QuickPreset('This Year', () => DateTimeRange(
-      start: DateTime(today.year, 1, 1),
-      end: today,
-    )),
-    _QuickPreset('Last Year', () => DateTimeRange(
-      start: DateTime(today.year - 1, 1, 1),
-      end: DateTime(today.year - 1, 12, 31),
-    )),
+    _QuickPreset('This Month', DateTime(y, m), today),
+    _QuickPreset('Last Month', DateTime(y, m - 1), DateTime(y, m, 0)),
+    _QuickPreset('Last 3 Months', DateTime(y, m, today.day - 90), today),
+    _QuickPreset('Last 6 Months', DateTime(y, m, today.day - 180), today),
+    _QuickPreset('This Year', DateTime(y), today),
+    _QuickPreset('Last Year', DateTime(y - 1), DateTime(y - 1, 12, 31)),
   ];
 }
 
-/// Opens the date-range filter bottom sheet and applies the result to [app].
-Future<void> showDateRangeFilterSheet(
-    BuildContext context, AppController app) async {
-  final result = await showModalBottomSheet<DateTimeRange>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => DateRangeFilterSheet(
-      initialFrom: app.rangeFrom.toLocal(),
-      initialTo: app.rangeTo.toLocal(),
-    ),
-  );
-  if (result != null) {
-    final newTo = DateTime(
-      result.end.year, result.end.month, result.end.day, 23, 59, 59,
-    ).toUtc();
-    app.setDateRange(result.start.toUtc(), newTo);
-  }
-}
-
-class DateRangeFilterSheet extends StatefulWidget {
-  const DateRangeFilterSheet({
+/// Pops with the chosen [FilterSelection], or null when dismissed.
+class TransactionFilterSheet extends StatefulWidget {
+  const TransactionFilterSheet({
     super.key,
-    required this.initialFrom,
-    required this.initialTo,
+    required this.initial,
+    required this.accounts,
+    this.budgets,
   });
 
-  final DateTime initialFrom;
-  final DateTime initialTo;
+  final FilterSelection initial;
+
+  final List<AccountDto> accounts;
+
+  /// null = no budget and category filters.
+  final List<BudgetDto>? budgets;
 
   @override
-  State<DateRangeFilterSheet> createState() => _DateRangeFilterSheetState();
+  State<TransactionFilterSheet> createState() => _TransactionFilterSheetState();
 }
 
-class _DateRangeFilterSheetState extends State<DateRangeFilterSheet> {
+class _TransactionFilterSheetState extends State<TransactionFilterSheet> {
+  late final DateTime _today;
+  late final List<_QuickPreset> _presets;
+
+  late bool _isDefaultRange;
   late DateTime _from;
   late DateTime _to;
+  // Changes when the dates are set from outside the wheels, to rebuild them there.
+  int _wheelsVersion = 0;
 
-  static final _quickPresets = _buildQuickPresets();
+  Set<String> _accountIds = {};
+  String? _budgetId;
+  Set<String> _categoryIds = {};
+
+  bool get _validRange => !_from.isAfter(_to);
 
   @override
   void initState() {
     super.initState();
-    _from = widget.initialFrom;
-    _to = widget.initialTo;
+    _today = DateUtils.dateOnly(DateTime.now());
+    _presets = _buildQuickPresets(_today);
+    _setRange(widget.initial.range);
+    _accountIds = {...widget.initial.filter.accountIds};
+    _budgetId = widget.initial.filter.budgetId;
+    _categoryIds = {...widget.initial.filter.categoryIds};
   }
 
-  void _applyQuick(_QuickPreset preset) =>
-      Navigator.pop(context, preset.resolve());
+  void _setRange(DateTimeRange? range) {
+    _isDefaultRange = range == null;
+    _from = range == null
+        ? DateTime(_today.year, _today.month, _today.day - 365)
+        : DateUtils.dateOnly(range.start);
+    _to = range == null ? _today : DateUtils.dateOnly(range.end);
+    _wheelsVersion++;
+  }
+
+  void _reset() => setState(() {
+        _setRange(null);
+        _accountIds = {};
+        _budgetId = null;
+        _categoryIds = {};
+      });
+
+  void _apply() => Navigator.pop<FilterSelection>(context, (
+        range: _isDefaultRange ? null : DateTimeRange(start: _from, end: _to),
+        filter: TransactionFilter(
+          accountIds: _accountIds,
+          budgetId: _budgetId,
+          categoryIds: _categoryIds,
+        ),
+      ));
+
+  void _pickPreset(_QuickPreset p) =>
+      setState(() => _setRange(DateTimeRange(start: p.start, end: p.end)));
+
+  static const _multiHint = 'You can pick more than one';
+
+  void _toggle(Set<String> ids, String id) => setState(() {
+        if (!ids.remove(id)) ids.add(id);
+      });
+
+  void _pickBudget(String? id) => setState(() {
+        if (_budgetId != id) _categoryIds = {};
+        _budgetId = id;
+      });
+
+  Widget _chip(String label, bool selected, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return ChoiceChip(
+      label: Text(label, overflow: TextOverflow.ellipsis),
+      selected: selected,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: cs.surface,
+      selectedColor: cs.primaryContainer,
+      side: BorderSide(
+        color: selected ? cs.primary.withAlpha(120) : cs.outlineVariant,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected ? cs.primary : cs.onSurface,
+      ),
+      onSelected: (_) => onTap(),
+    );
+  }
+
+  Widget _sectionTitle(String title, {String? trailing}) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 12),
+          if (trailing != null)
+            Expanded(
+              child: Text(
+                trailing,
+                textAlign: TextAlign.end,
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _accountSection() => [
+        _sectionTitle('Account', trailing: _multiHint),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _chip(
+              'All',
+              _accountIds.isEmpty,
+              () => setState(() => _accountIds = {}),
+            ),
+            for (final a in widget.accounts)
+              _chip(
+                a.name,
+                _accountIds.contains(a.id),
+                () => _toggle(_accountIds, a.id),
+              ),
+          ],
+        ),
+        const SizedBox(height: 20),
+      ];
+
+  List<Widget> _budgetSections(List<BudgetDto> budgets) {
+    final theme = Theme.of(context);
+    BudgetDto? picked;
+    for (final b in budgets) {
+      if (b.id == _budgetId) picked = b;
+    }
+    return [
+      _sectionTitle('Budget'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          _chip('All', _budgetId == null, () => _pickBudget(null)),
+          _chip(
+            'Unallocated',
+            _budgetId == TransactionFilter.unallocated,
+            () => _pickBudget(TransactionFilter.unallocated),
+          ),
+          for (final b in budgets)
+            _chip(b.name, _budgetId == b.id, () => _pickBudget(b.id)),
+        ],
+      ),
+      const SizedBox(height: 20),
+      if (_budgetId == null) ...[
+        _sectionTitle('Category'),
+        Text(
+          'Pick a budget to choose its categories',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 20),
+      ] else if (picked != null) ...[
+        _sectionTitle('Category', trailing: _multiHint),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _chip(
+              'All',
+              _categoryIds.isEmpty,
+              () => setState(() => _categoryIds = {}),
+            ),
+            for (final (id, name) in [
+              for (final c in picked.categories) (c.id, c.name),
+              for (final c in picked.archivedCategories)
+                (c.id, '${c.name} (deleted)'),
+            ])
+              _chip(
+                name,
+                _categoryIds.contains(id),
+                () => _toggle(_categoryIds, id),
+              ),
+          ],
+        ),
+        const SizedBox(height: 20),
+      ],
+    ];
+  }
+
+  Widget _wheel(String label, DateTime initial, ValueChanged<DateTime> onPick) {
+    final theme = Theme.of(context);
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+          _WheelDatePicker(
+            key: ValueKey('$label $_wheelsVersion'),
+            initial: initial,
+            onChanged: (d) => setState(() {
+              onPick(d);
+              _isDefaultRange = false;
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _dateSection() {
+    final cs = Theme.of(context).colorScheme;
+    final txt = Theme.of(context).textTheme;
+    return [
+      _sectionTitle(
+        'Date',
+        trailing: _isDefaultRange ? 'Last 12 months' : _rangeLabel(_from, _to),
+      ),
+
+      // ── Quick-select grid (3 columns) ─────────────────────────────
+      GridView.count(
+        crossAxisCount: 3,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 7,
+        crossAxisSpacing: 7,
+        childAspectRatio: 3.0,
+        children: _presets.map((p) {
+          final selected =
+              !_isDefaultRange && p.start == _from && p.end == _to;
+          return OutlinedButton(
+            onPressed: () => _pickPreset(p),
+            style: OutlinedButton.styleFrom(
+              padding: EdgeInsets.zero,
+              backgroundColor: selected ? cs.primaryContainer : null,
+              side: BorderSide(
+                color: selected ? cs.primary.withAlpha(120) : cs.outlineVariant,
+              ),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+              foregroundColor: selected ? cs.primary : cs.onSurface,
+              textStyle:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+            ),
+            child: Text(p.label),
+          );
+        }).toList(),
+      ),
+
+      // ── Divider ───────────────────────────────────────────────────
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(children: [
+          Expanded(child: Divider(color: cs.outlineVariant)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text('or exact dates',
+                style: txt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+          ),
+          Expanded(child: Divider(color: cs.outlineVariant)),
+        ]),
+      ),
+
+      // ── Inline From / To wheel pickers ────────────────────────────
+      Row(
+        children: [
+          _wheel('From', _from, (d) => _from = d),
+          const SizedBox(width: 10),
+          _wheel('To', _to, (d) => _to = d),
+        ],
+      ),
+      if (!_validRange)
+        Padding(
+          padding: const EdgeInsets.only(top: 8, left: 4),
+          child: Text(
+            'The From date is after the To date',
+            style: txt.bodySmall?.copyWith(color: cs.error),
+          ),
+        ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final txt = Theme.of(context).textTheme;
+    final budgets = widget.budgets;
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20, 16, 20, MediaQuery.of(context).viewInsets.bottom + 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Handle bar
-          Center(
-            child: Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(
-                  color: cs.outlineVariant,
-                  borderRadius: BorderRadius.circular(2)),
-            ),
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Handle bar
+        Center(
+          child: Container(
+            width: 36,
+            height: 4,
+            margin: const EdgeInsets.only(top: 12, bottom: 8),
+            decoration: BoxDecoration(
+                color: cs.outlineVariant,
+                borderRadius: BorderRadius.circular(2)),
           ),
-
-          Text('Select range',
-              style: txt.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 14),
-
-          // ── Quick-select grid (3 columns) ─────────────────────────────
-          GridView.count(
-            crossAxisCount: 3,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 7, crossAxisSpacing: 7,
-            childAspectRatio: 3.0,
-            children: _quickPresets.map((p) => OutlinedButton(
-              onPressed: () => _applyQuick(p),
-              style: OutlinedButton.styleFrom(
-                padding: EdgeInsets.zero,
-                side: BorderSide(color: cs.outlineVariant),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
-                foregroundColor: cs.onSurface,
-                textStyle: const TextStyle(
-                    fontSize: 12, fontWeight: FontWeight.w500),
-              ),
-              child: Text(p.label),
-            )).toList(),
-          ),
-
-          // ── Divider ───────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Row(children: [
-              Expanded(child: Divider(color: cs.outlineVariant)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text('or exact dates',
-                    style: txt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
-              ),
-              Expanded(child: Divider(color: cs.outlineVariant)),
-            ]),
-          ),
-
-          // ── Inline From / To wheel pickers ────────────────────────────
-          Row(
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 12, 4),
+          child: Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 6),
-                      child: Text('From',
-                          style: txt.labelSmall?.copyWith(
-                              color: cs.primary, fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5)),
-                    ),
-                    _WheelDatePicker(
-                      initial: _from,
-                      onChanged: (d) => setState(() => _from = d),
-                    ),
-                  ],
-                ),
+                child: Text('Filters',
+                    style: txt.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600)),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 6),
-                      child: Text('To',
-                          style: txt.labelSmall?.copyWith(
-                              color: cs.primary, fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5)),
-                    ),
-                    _WheelDatePicker(
-                      initial: _to,
-                      onChanged: (d) => setState(() => _to = d),
-                    ),
-                  ],
-                ),
+              TextButton(
+                onPressed:
+                    _isDefaultRange && _accountIds.isEmpty && _budgetId == null
+                        ? null
+                        : _reset,
+                child: const Text('Reset'),
               ),
             ],
           ),
-
-          const SizedBox(height: 20),
-
-          // Actions
-          Row(children: [
+        ),
+        Flexible(
+          fit: budgets == null ? FlexFit.loose : FlexFit.tight,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ..._accountSection(),
+                if (budgets != null) ..._budgetSections(budgets),
+                ..._dateSection(),
+              ],
+            ),
+          ),
+        ),
+        // Actions stay visible while the filters scroll
+        const Divider(height: 1),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 12, 20, MediaQuery.viewPaddingOf(context).bottom + 12),
+          child: Row(children: [
             OutlinedButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Cancel'),
             ),
             const Spacer(),
             FilledButton.icon(
-              onPressed: () => Navigator.pop(
-                  context, DateTimeRange(start: _from, end: _to)),
+              onPressed: _validRange ? _apply : null,
               icon: const Icon(Icons.check_rounded, size: 16),
               label: const Text('Apply'),
             ),
           ]),
-        ],
-      ),
+        ),
+      ],
     );
+
+    // Fixed height with budgets, so it doesn't jump as categories come and go.
+    return budgets == null
+        ? content
+        : FractionallySizedBox(heightFactor: 0.92, child: content);
   }
 }
 
 // ── Inline wheel date picker ───────────────────────────────────────────────────
 
 class _WheelDatePicker extends StatefulWidget {
-  const _WheelDatePicker({required this.initial, required this.onChanged});
+  const _WheelDatePicker({
+    super.key,
+    required this.initial,
+    required this.onChanged,
+  });
 
   final DateTime initial;
   final ValueChanged<DateTime> onChanged;
@@ -418,14 +641,10 @@ class _WheelDatePicker extends StatefulWidget {
 }
 
 class _WheelDatePickerState extends State<_WheelDatePicker> {
-  static const _months = [
-    'Jan','Feb','Mar','Apr','May','Jun',
-    'Jul','Aug','Sep','Oct','Nov','Dec',
-  ];
-
   static final _years = () {
     final now = DateTime.now().year;
-    return List.generate(now - 2019, (i) => 2020 + i);
+    return List.generate(
+        now - earliestFilterYear + 1, (i) => earliestFilterYear + i);
   }();
 
   // 3 visible rows: peek · selected · peek
@@ -530,7 +749,7 @@ class _WheelDatePickerState extends State<_WheelDatePicker> {
                   count: 12,
                   ctrl: _monthCtrl,
                   builder: (i) => Text(
-                    _months[i],
+                    _monthNames[i],
                     style: TextStyle(fontSize: 15,
                         fontWeight: FontWeight.w600, color: cs.onSurface),
                   ),

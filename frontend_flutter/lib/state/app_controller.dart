@@ -59,23 +59,40 @@ class AppController extends ChangeNotifier {
   TxPageState draftsPage = const TxPageState();
   TxPageState settledPage = const TxPageState();
 
-  /// Active date range (UTC). Initialized to last 365 days on login/restore.
-  /// The `to` field is frozen at session-start time so load-more calls stay
-  /// consistent with the initial load within the same session.
-  late DateTime _rangeFrom;
-  late DateTime _rangeTo;
+  static const _defaultRangeLength = Duration(days: 365);
+
+  /// Active date range (UTC), shared by Drafts and Settled.
+  DateTime _rangeFrom = DateTime.now().toUtc().subtract(_defaultRangeLength);
+  DateTime _rangeTo = DateTime.now().toUtc();
+
+  /// True for the last 365 days, false once the user picks dates.
+  bool _isDefaultRange = true;
 
   /// Whether the range was chosen to end "now" rather than on a past day.
   bool _rangeEndsNow = true;
+
+  TransactionFilter _filter = const TransactionFilter();
+
+  /// Goes up with every reload of the lists, so a slower, older response can't
+  /// replace a newer one.
+  int _reloadSeq = 0;
+
+  void _setDefaultFilters() {
+    _rangeTo = DateTime.now().toUtc();
+    _rangeFrom = _rangeTo.subtract(_defaultRangeLength);
+    _isDefaultRange = true;
+    _rangeEndsNow = true;
+    _filter = const TransactionFilter();
+  }
 
   /// Moves a range ending "now" forward, so a draft added after midnight isn't
   /// left out of a list opened the day before.
   void _keepRangeCurrent() {
     if (!_rangeEndsNow) return;
-    final behind = DateTime.now().toUtc().difference(_rangeTo);
-    if (behind.isNegative) return;
-    _rangeFrom = _rangeFrom.add(behind);
-    _rangeTo = _rangeTo.add(behind);
+    final now = DateTime.now().toUtc();
+    if (!now.isAfter(_rangeTo)) return;
+    _rangeTo = now;
+    if (_isDefaultRange) _rangeFrom = now.subtract(_defaultRangeLength);
   }
 
   /// Convenience accessors used by existing page widgets.
@@ -85,6 +102,9 @@ class AppController extends ChangeNotifier {
   /// Public read-access to the active date range (UTC).
   DateTime get rangeFrom => _rangeFrom;
   DateTime get rangeTo => _rangeTo;
+  bool get isDefaultRange => _isDefaultRange;
+  TransactionFilter get filter => _filter;
+  bool get hasFilters => !_isDefaultRange || !_filter.isEmpty;
 
   bool get isAuthenticated => _token != null && _token!.isNotEmpty;
 
@@ -109,6 +129,7 @@ class AppController extends ChangeNotifier {
     final token = res['token'] as String;
     _client.token = token;
     _token = token;
+    _setDefaultFilters();
     await _session.saveToken(token);
     final u = res['user'] as Map<String, dynamic>;
     user = UserDto.fromJson(u);
@@ -128,173 +149,204 @@ class AppController extends ChangeNotifier {
     budgets = [];
     draftsPage = const TxPageState();
     settledPage = const TxPageState();
+    _setDefaultFilters();
+    _reloadSeq++;
     notifyListeners();
   }
 
+  /// Reloads everything. The filters in use are kept.
   Future<void> refreshAll() async {
-    // Freeze the "to" boundary for this session window.
-    _rangeTo = DateTime.now().toUtc();
-    _rangeEndsNow = true;
-    _rangeFrom = _rangeTo.subtract(const Duration(days: 365));
+    _keepRangeCurrent();
+    final seq = ++_reloadSeq;
     loading = true;
     notifyListeners();
     try {
-      final from = _rangeFrom.toIso8601String();
-      final to = _rangeTo.toIso8601String();
       final results = await Future.wait([
         _api.fetchAccounts(),
         _api.fetchBudgets(),
-        _api.fetchDrafts(from: from, to: to),
-        _api.fetchSettled(from: from, to: to),
+        _fetchDraftsPage(),
+        _fetchSettledPage(),
       ]);
       accounts = results[0] as List<AccountDto>;
       budgets = results[1] as List<BudgetDto>;
-      final dResult = results[2] as TransactionPageDto;
-      final sResult = results[3] as TransactionPageDto;
-      draftsPage = TxPageState(
-        items: dResult.transactions,
-        nextCursor: dResult.nextCursor,
-        hasMore: dResult.hasMore,
-      );
-      settledPage = TxPageState(
-        items: sResult.transactions,
-        nextCursor: sResult.nextCursor,
-        hasMore: sResult.hasMore,
-      );
+      if (seq == _reloadSeq) {
+        draftsPage = results[2] as TxPageState;
+        settledPage = results[3] as TxPageState;
+      }
     } finally {
-      loading = false;
-      notifyListeners();
+      _finishReload(seq);
     }
   }
 
   Future<void> refreshTransactions() async {
-    loading = true;
-    notifyListeners();
-    try {
-      await _reloadTransactions();
-    } finally {
-      loading = false;
-      notifyListeners();
-    }
+    _keepRangeCurrent();
+    await _reloadTransactions();
   }
 
   /// Reloads only the drafts list — use after actions that cannot affect settled
   /// (e.g. creating a draft).
   Future<void> refreshDraftsOnly() async {
     _keepRangeCurrent();
+    final seq = _reloadSeq;
     loading = true;
     notifyListeners();
     try {
-      final from = _rangeFrom.toIso8601String();
-      final to = _rangeTo.toIso8601String();
-      final result = await _api.fetchDrafts(from: from, to: to);
-      draftsPage = TxPageState(
-        items: result.transactions,
-        nextCursor: result.nextCursor,
-        hasMore: result.hasMore,
-      );
+      final page = await _fetchDraftsPage();
+      if (seq == _reloadSeq) draftsPage = page;
     } finally {
-      loading = false;
-      notifyListeners();
+      _finishReload(seq);
     }
   }
 
-  /// Internal: fetch first page of both lists with the current date range (parallel).
+  Future<TxPageState> _fetchDraftsPage({String? cursor}) async {
+    final r = await _api.fetchDrafts(
+      from: _rangeFrom.toIso8601String(),
+      to: _rangeTo.toIso8601String(),
+      cursor: cursor,
+      accountIds: _filter.accountIds,
+    );
+    return TxPageState(
+      items: r.transactions,
+      nextCursor: r.nextCursor,
+      hasMore: r.hasMore,
+    );
+  }
+
+  Future<TxPageState> _fetchSettledPage({String? cursor}) async {
+    final r = await _api.fetchSettled(
+      from: _rangeFrom.toIso8601String(),
+      to: _rangeTo.toIso8601String(),
+      cursor: cursor,
+      accountIds: _filter.accountIds,
+      budgetId: _filter.budgetId,
+      categoryIds: _filter.categoryIds,
+    );
+    return TxPageState(
+      items: r.transactions,
+      nextCursor: r.nextCursor,
+      hasMore: r.hasMore,
+    );
+  }
+
+  /// Internal: fetch first page of both lists with the current filters (parallel).
   Future<void> _reloadTransactions() async {
-    final from = _rangeFrom.toIso8601String();
-    final to = _rangeTo.toIso8601String();
-    final results = await Future.wait([
-      _api.fetchDrafts(from: from, to: to),
-      _api.fetchSettled(from: from, to: to),
-    ]);
-    final dResult = results[0] as TransactionPageDto;
-    final sResult = results[1] as TransactionPageDto;
-    draftsPage = TxPageState(
-      items: dResult.transactions,
-      nextCursor: dResult.nextCursor,
-      hasMore: dResult.hasMore,
-    );
-    settledPage = TxPageState(
-      items: sResult.transactions,
-      nextCursor: sResult.nextCursor,
-      hasMore: sResult.hasMore,
-    );
+    final seq = ++_reloadSeq;
+    loading = true;
+    notifyListeners();
+    try {
+      final pages = await Future.wait([
+        _fetchDraftsPage(),
+        _fetchSettledPage(),
+      ]);
+      if (seq == _reloadSeq) {
+        draftsPage = pages[0];
+        settledPage = pages[1];
+      }
+    } finally {
+      _finishReload(seq);
+    }
+  }
+
+  void _finishReload(int seq) {
+    if (seq == _reloadSeq) loading = false;
+    notifyListeners();
   }
 
   /// Load the next page of older drafts and prepend to the current list.
   /// With reverse:true ListView, prepended items naturally extend downward.
   Future<void> loadMoreDrafts() async {
-    if (!draftsPage.hasMore || draftsPage.isLoadingMore) return;
-    draftsPage = draftsPage.copyWith(isLoadingMore: true);
+    // While reloading, the list on screen may not match the filters in use.
+    if (loading || !draftsPage.hasMore || draftsPage.isLoadingMore) return;
+    final current = draftsPage = draftsPage.copyWith(isLoadingMore: true);
     notifyListeners();
+    TxPageState next;
     try {
-      final result = await _api.fetchDrafts(
-        from: _rangeFrom.toIso8601String(),
-        to: _rangeTo.toIso8601String(),
-        cursor: draftsPage.nextCursor,
-      );
+      final page = await _fetchDraftsPage(cursor: current.nextCursor);
       // Older items are prepended so they appear below existing content
       // in the reversed list.
-      draftsPage = TxPageState(
-        items: [...result.transactions, ...draftsPage.items],
-        nextCursor: result.nextCursor,
-        hasMore: result.hasMore,
+      next = TxPageState(
+        items: [...page.items, ...current.items],
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
       );
     } catch (_) {
-      draftsPage = draftsPage.copyWith(isLoadingMore: false);
-    } finally {
-      notifyListeners();
+      next = current.copyWith(isLoadingMore: false);
     }
+    // The list was reloaded meanwhile, so this page no longer belongs to it.
+    if (!identical(draftsPage, current)) return;
+    draftsPage = next;
+    notifyListeners();
   }
 
   /// Load the next page of older settled transactions and append to the list.
   Future<void> loadMoreSettled() async {
-    if (!settledPage.hasMore || settledPage.isLoadingMore) return;
-    settledPage = settledPage.copyWith(isLoadingMore: true);
+    if (loading || !settledPage.hasMore || settledPage.isLoadingMore) return;
+    final current = settledPage = settledPage.copyWith(isLoadingMore: true);
     notifyListeners();
+    TxPageState next;
     try {
-      final result = await _api.fetchSettled(
-        from: _rangeFrom.toIso8601String(),
-        to: _rangeTo.toIso8601String(),
-        cursor: settledPage.nextCursor,
-      );
-      settledPage = TxPageState(
-        items: [...settledPage.items, ...result.transactions],
-        nextCursor: result.nextCursor,
-        hasMore: result.hasMore,
+      final page = await _fetchSettledPage(cursor: current.nextCursor);
+      next = TxPageState(
+        items: [...current.items, ...page.items],
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
       );
     } catch (_) {
-      settledPage = settledPage.copyWith(isLoadingMore: false);
-    } finally {
-      notifyListeners();
+      next = current.copyWith(isLoadingMore: false);
     }
-  }
-
-  /// Reset to the default 365-day range and reload only if the range changed.
-  /// Called on entry to Drafts / Settled so every visit starts fresh.
-  Future<void> resetDateRange() async {
-    final newTo = DateTime.now().toUtc();
-    final newFrom = newTo.subtract(const Duration(days: 365));
-    final alreadyDefault =
-        (_rangeFrom.difference(newFrom)).abs() < const Duration(hours: 2);
-    if (!alreadyDefault) {
-      await setDateRange(newFrom, newTo);
-    }
-  }
-
-  /// Update the active date range and reload both transaction lists from scratch.
-  Future<void> setDateRange(DateTime from, DateTime to) async {
-    _rangeFrom = from.toUtc();
-    _rangeTo = to.toUtc();
-    _rangeEndsNow =
-        DateTime.now().difference(to) < const Duration(minutes: 1);
-    loading = true;
+    if (!identical(settledPage, current)) return;
+    settledPage = next;
     notifyListeners();
+  }
+
+  /// Clears every filter, reloading only if one was set. Called on entry to
+  /// Drafts / Settled so every visit starts fresh.
+  Future<void> resetFilters() async {
+    if (!hasFilters) return;
     try {
-      await _reloadTransactions();
-    } finally {
-      loading = false;
+      await applyFilters();
+    } catch (_) {
+      // The previous filters stay in use and stay visible.
+    }
+  }
+
+  /// Applies the filters and reloads both lists. No dates = the default range.
+  /// If loading fails the previous filters come back, so the filters shown
+  /// always match the list.
+  Future<void> applyFilters({
+    DateTime? from,
+    DateTime? to,
+    TransactionFilter filter = const TransactionFilter(),
+  }) async {
+    final previous = (
+      from: _rangeFrom,
+      to: _rangeTo,
+      isDefault: _isDefaultRange,
+      endsNow: _rangeEndsNow,
+      filter: _filter,
+    );
+    _setDefaultFilters();
+    _filter = filter;
+    if (from != null && to != null) {
+      _rangeFrom = from.toUtc();
+      _rangeTo = to.toUtc();
+      _isDefaultRange = false;
+      _rangeEndsNow =
+          DateTime.now().difference(to) < const Duration(minutes: 1);
+    }
+    final reload = _reloadTransactions();
+    final seq = _reloadSeq;
+    try {
+      await reload;
+    } catch (_) {
+      if (seq != _reloadSeq) return;
+      _rangeFrom = previous.from;
+      _rangeTo = previous.to;
+      _isDefaultRange = previous.isDefault;
+      _rangeEndsNow = previous.endsNow;
+      _filter = previous.filter;
       notifyListeners();
+      rethrow;
     }
   }
 

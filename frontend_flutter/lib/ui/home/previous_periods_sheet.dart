@@ -7,6 +7,7 @@ import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import '../../utils/period_labels.dart';
 import 'budget_stats.dart';
+import 'category_transactions.dart';
 
 /// Finished periods of a budget, newest first. Always loaded fresh, because
 /// settling a late transaction can change a past period.
@@ -15,27 +16,61 @@ void showPreviousPeriodsSheet(
   required String budgetId,
   required String budgetName,
 }) {
-  final periods = context.read<AppController>().api.fetchBudgetPeriods(
-    budgetId,
-  );
+  final api = context.read<AppController>().api;
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) =>
-        PreviousPeriodsSheet(budgetName: budgetName, periods: periods),
+    builder: (_) => PreviousPeriodsSheet(
+      budgetId: budgetId,
+      budgetName: budgetName,
+      load: () => api.fetchBudgetPeriods(budgetId),
+    ),
   );
 }
 
-class PreviousPeriodsSheet extends StatelessWidget {
+class PreviousPeriodsSheet extends StatefulWidget {
   const PreviousPeriodsSheet({
     super.key,
+    required this.budgetId,
     required this.budgetName,
-    required this.periods,
+    required this.load,
   });
 
+  final String budgetId;
   final String budgetName;
-  final Future<List<BudgetPeriodDto>> periods;
+  final Future<List<BudgetPeriodDto>> Function() load;
+
+  @override
+  State<PreviousPeriodsSheet> createState() => _PreviousPeriodsSheetState();
+}
+
+class _PreviousPeriodsSheetState extends State<PreviousPeriodsSheet> {
+  late Future<List<BudgetPeriodDto>> _periods = widget.load();
+
+  /// Transactions may be edited while they are open, which changes the totals
+  /// here. The current ones stay on screen until the new ones are in.
+  Future<void> _viewTransactions(BudgetPeriodDto p, String categoryId) async {
+    final start = p.startDate;
+    await openCategoryTransactions(
+      context,
+      budgetId: widget.budgetId,
+      categoryId: categoryId,
+      start: start == null ? null : DateTime.parse(start),
+      end: DateTime.parse(p.endDate),
+    );
+    if (!mounted) return;
+    final List<BudgetPeriodDto> fresh;
+    try {
+      fresh = await widget.load();
+    } catch (_) {
+      return; // Keep what is shown
+    }
+    if (!mounted) return;
+    setState(() {
+      _periods = Future.value(fresh);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,12 +84,13 @@ class PreviousPeriodsSheet extends StatelessWidget {
       builder: (context, scrollController) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SheetHeader(budgetName: budgetName),
+          _SheetHeader(budgetName: widget.budgetName),
           Expanded(
             child: FutureBuilder<List<BudgetPeriodDto>>(
-              future: periods,
+              future: _periods,
               builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
+                if (snapshot.connectionState != ConnectionState.done &&
+                    !snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (snapshot.hasError) {
@@ -68,8 +104,12 @@ class PreviousPeriodsSheet extends StatelessWidget {
                   controller: scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   itemCount: list.length,
-                  itemBuilder: (_, i) =>
-                      _PeriodCard(key: ValueKey(list[i].id), period: list[i]),
+                  itemBuilder: (_, i) => _PeriodCard(
+                    key: ValueKey(list[i].id),
+                    period: list[i],
+                    onViewTransactions: (categoryId) =>
+                        _viewTransactions(list[i], categoryId),
+                  ),
                 );
               },
             ),
@@ -165,8 +205,13 @@ class _Message extends StatelessWidget {
 }
 
 class _PeriodCard extends StatefulWidget {
-  const _PeriodCard({super.key, required this.period});
+  const _PeriodCard({
+    super.key,
+    required this.period,
+    required this.onViewTransactions,
+  });
   final BudgetPeriodDto period;
+  final ValueChanged<String> onViewTransactions;
 
   @override
   State<_PeriodCard> createState() => _PeriodCardState();
@@ -302,7 +347,12 @@ class _PeriodCardState extends State<_PeriodCard> {
         if (_expanded) ...[
           CategoryConnectorList(
             children: [
-              for (final c in p.categories) _CategoryCard(category: c),
+              for (final c in p.categories)
+                _CategoryCard(
+                  key: ValueKey(c.id),
+                  category: c,
+                  onViewTransactions: () => widget.onViewTransactions(c.id),
+                ),
             ],
           ),
           const SizedBox(height: 6),
@@ -312,41 +362,69 @@ class _PeriodCardState extends State<_PeriodCard> {
   }
 }
 
-class _CategoryCard extends StatelessWidget {
-  const _CategoryCard({required this.category});
+class _CategoryCard extends StatefulWidget {
+  const _CategoryCard({
+    super.key,
+    required this.category,
+    required this.onViewTransactions,
+  });
   final PeriodCategoryDto category;
+  final VoidCallback onViewTransactions;
+
+  @override
+  State<_CategoryCard> createState() => _CategoryCardState();
+}
+
+class _CategoryCardState extends State<_CategoryCard> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    final c = category;
-    return Card(
-      child: Padding(
-        padding: AppInsets.card,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final c = widget.category;
+    return CollapseOnOutsideTap(
+      expanded: _expanded,
+      onCollapse: () => setState(() => _expanded = false),
+      child: Card(
+        child: InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: AppInsets.card,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Flexible(
-                  child: Text(
-                    c.name,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              c.name,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          CategoryTypeBadge(type: c.categoryType),
+                        ],
+                      ),
                     ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                    const SizedBox(width: 6),
+                    CategoryExpandIcon(expanded: _expanded),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                CategoryTypeBadge(type: c.categoryType),
+                const SizedBox(height: 8),
+                CategoryStatsRow(
+                  estimated: double.tryParse(c.estimated) ?? 0,
+                  spent: double.tryParse(c.spent) ?? 0,
+                  remaining: double.tryParse(c.remaining) ?? 0,
+                ),
+                if (_expanded)
+                  ViewTransactionsButton(onPressed: widget.onViewTransactions),
               ],
             ),
-            const SizedBox(height: 8),
-            CategoryStatsRow(
-              estimated: double.tryParse(c.estimated) ?? 0,
-              spent: double.tryParse(c.spent) ?? 0,
-              remaining: double.tryParse(c.remaining) ?? 0,
-            ),
-          ],
+          ),
         ),
       ),
     );

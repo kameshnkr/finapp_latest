@@ -9,6 +9,7 @@ import { ensurePeriodFor, ensurePeriods, lockBudget } from "./budgetPeriodServic
 import { applySettlement, revertSettlement } from "./settlementService.js";
 import { addDays, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
+import { subtractMoney } from "../utils/money.js";
 
 export async function createDraft(
   userId: bigint,
@@ -165,6 +166,17 @@ export async function updateSettledTransaction(
     }
     if (current.version !== body.version) {
       throw new HttpError(409, "Version conflict");
+    }
+    // What the bank reported stays as it is; only how it is labelled can change.
+    if (
+      current.source === "statement" &&
+      (current.account_id.toString() !== body.accountId.toString() ||
+        current.direction !== body.direction ||
+        subtractMoney(current.amount, body.amount) !== "0.00")
+    ) {
+      throw new HttpError(
+        400, "The account, direction and amount of a statement transaction can't be changed"
+      );
     }
 
     const acc = await accountRepo.getAccountForUser(

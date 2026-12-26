@@ -8,6 +8,7 @@ import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'budget_stats.dart';
+import 'category_transactions.dart';
 import 'new_period_dialog.dart';
 import 'previous_periods_sheet.dart';
 import 'reallocate_budget_sheet.dart';
@@ -130,7 +131,7 @@ class BudgetDetailScreen extends StatelessWidget {
                 for (final c in b.categories)
                   _CategoryEstimateCard(
                     key: ValueKey('${c.id}-${c.version}'),
-                    budgetId: b.id,
+                    budget: b,
                     category: c,
                   ),
               ],
@@ -591,11 +592,11 @@ class _CountBadge extends StatelessWidget {
 class _CategoryEstimateCard extends StatefulWidget {
   const _CategoryEstimateCard({
     super.key,
-    required this.budgetId,
+    required this.budget,
     required this.category,
   });
 
-  final String budgetId;
+  final BudgetDto budget;
   final CategoryDto category;
 
   @override
@@ -603,6 +604,7 @@ class _CategoryEstimateCard extends StatefulWidget {
 }
 
 class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
+  bool _expanded = false;
   bool _editing = false;
   bool _saving = false;
   bool _deleting = false;
@@ -653,7 +655,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     final app = context.read<AppController>();
     try {
       await app.api.upsertCategory(
-        widget.budgetId,
+        widget.budget.id,
         categoryId: widget.category.id,
         name: nameVal,
         estimated: est,
@@ -701,7 +703,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     setState(() => _deleting = true);
     final app = context.read<AppController>();
     try {
-      await app.api.deleteCategory(widget.budgetId, widget.category.id);
+      await app.api.deleteCategory(widget.budget.id, widget.category.id);
       await app.refreshAccountsBudgets();
     } catch (e) {
       if (!mounted) return;
@@ -720,16 +722,22 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     final remaining = double.tryParse(c.remaining) ?? 0;
     final estimated = double.tryParse(c.estimated) ?? 0;
 
-    return Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_deleting) LinearProgressIndicator(minHeight: 3, color: cs.error),
-          Padding(
-            padding: AppInsets.card,
-            child: _editing
-                ? _buildEditMode(theme)
-                : _buildReadMode(
+    return CollapseOnOutsideTap(
+      expanded: _expanded,
+      onCollapse: () => setState(() => _expanded = false),
+      child: Card(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_deleting) LinearProgressIndicator(minHeight: 3, color: cs.error),
+            if (_editing)
+              Padding(padding: AppInsets.card, child: _buildEditMode(theme))
+            else
+              InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: AppInsets.card,
+                  child: _buildReadMode(
                     theme,
                     cs,
                     c,
@@ -737,8 +745,10 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
                     spent,
                     remaining,
                   ),
-          ),
-        ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -796,6 +806,8 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
               ),
               onPressed: _delete,
             ),
+            const SizedBox(width: 6),
+            CategoryExpandIcon(expanded: _expanded),
           ],
         ),
         const SizedBox(height: 8),
@@ -804,7 +816,23 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
           spent: spent,
           remaining: remaining,
         ),
+        if (_expanded) ViewTransactionsButton(onPressed: _viewTransactions),
       ],
+    );
+  }
+
+  void _viewTransactions() {
+    final start = widget.budget.periodStart;
+    // First day of the next period
+    final next = widget.budget.periodEnd;
+    openCategoryTransactions(
+      context,
+      budgetId: widget.budget.id,
+      categoryId: widget.category.id,
+      start: start == null ? null : DateTime.parse(start).toLocal(),
+      end: next == null
+          ? null
+          : DateTime.parse(next).toLocal().subtract(const Duration(days: 1)),
     );
   }
 

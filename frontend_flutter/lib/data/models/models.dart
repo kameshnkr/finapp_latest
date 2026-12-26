@@ -172,6 +172,30 @@ class BudgetDto {
   }
 }
 
+/// What the transaction lists are narrowed to, besides dates. Drafts only use the
+/// account; they have no budget or category yet.
+class TransactionFilter {
+  const TransactionFilter({
+    this.accountIds = const {},
+    this.budgetId,
+    this.categoryIds = const {},
+  });
+
+  /// Used as [budgetId] for transactions without a budget.
+  static const unallocated = 'none';
+
+  /// Empty = every account.
+  final Set<String> accountIds;
+
+  /// null = every budget.
+  final String? budgetId;
+
+  /// Empty = the whole budget, including its transfers.
+  final Set<String> categoryIds;
+
+  bool get isEmpty => accountIds.isEmpty && budgetId == null;
+}
+
 class TransactionDto {
   TransactionDto({
     required this.id,
@@ -182,6 +206,7 @@ class TransactionDto {
     required this.version,
     this.budgetId,
     this.categoryId,
+    this.source,
     this.transactionType,
     this.description,
     this.descriptionReadable,
@@ -199,6 +224,8 @@ class TransactionDto {
   final String direction;
   final String amount;
   final String status;
+  /// 'manual' | 'statement'
+  final String? source;
   final String? transactionType;
 
   /// Raw bank statement description (as printed in statement)
@@ -223,6 +250,7 @@ class TransactionDto {
     direction: j['direction'] as String,
     amount: j['amount'] as String,
     status: j['status'] as String,
+    source: j['source'] as String?,
     transactionType: j['transactionType'] as String?,
     description: j['description'] as String?,
     descriptionReadable: j['descriptionReadable'] as String?,
@@ -276,6 +304,7 @@ class BudgetPeriodDto {
 
 class PeriodCategoryDto {
   PeriodCategoryDto({
+    required this.id,
     required this.name,
     required this.categoryType,
     required this.estimated,
@@ -283,6 +312,7 @@ class PeriodCategoryDto {
     required this.remaining,
   });
 
+  final String id;
   final String name;
 
   /// 'fixed' | 'variable'
@@ -293,6 +323,7 @@ class PeriodCategoryDto {
 
   factory PeriodCategoryDto.fromJson(Map<String, dynamic> j) =>
       PeriodCategoryDto(
+        id: j['id'] as String,
         name: j['name'] as String,
         categoryType: j['categoryType'] as String? ?? 'variable',
         estimated: j['estimated'] as String,

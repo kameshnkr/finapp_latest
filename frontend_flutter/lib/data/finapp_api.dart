@@ -41,12 +41,14 @@ class FinappApi {
     required String to,
     int limit = 50,
     String? cursor,
+    Iterable<String> accountIds = const [],
   }) async {
     final params = <String, String>{
       'from': from,
       'to': to,
       'limit': limit.toString(),
       if (cursor != null) 'cursor': cursor,
+      if (accountIds.isNotEmpty) 'accountIds': accountIds.join(','),
     };
     final j =
         await _client.getJson('/api/transactions/drafts', queryParams: params)
@@ -54,17 +56,24 @@ class FinappApi {
     return TransactionPageDto.fromJson(j);
   }
 
+  /// [budgetId] can be [TransactionFilter.unallocated]. [categoryIds] matches any of them.
   Future<TransactionPageDto> fetchSettled({
     required String from,
     required String to,
     int limit = 50,
     String? cursor,
+    Iterable<String> accountIds = const [],
+    String? budgetId,
+    Iterable<String> categoryIds = const [],
   }) async {
     final params = <String, String>{
       'from': from,
       'to': to,
       'limit': limit.toString(),
       if (cursor != null) 'cursor': cursor,
+      if (accountIds.isNotEmpty) 'accountIds': accountIds.join(','),
+      'budgetId': ?budgetId,
+      if (categoryIds.isNotEmpty) 'categoryIds': categoryIds.join(','),
     };
     final j =
         await _client.getJson('/api/transactions/settled', queryParams: params)

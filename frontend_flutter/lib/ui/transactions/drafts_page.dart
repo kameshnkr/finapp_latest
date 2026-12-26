@@ -10,6 +10,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'settled_periods_dialog.dart';
+import 'transaction_details.dart';
 // ── Date-section helpers ───────────────────────────────────────────────────────
 
 class _DateHeader {
@@ -160,6 +161,8 @@ class _DraftsPageState extends State<DraftsPage> {
   String? _budgetId;
   String? _categoryId;
   String? _activeId;
+  // On the card being settled, to scroll it into view.
+  final GlobalKey _activeCardKey = GlobalKey();
   bool _isUnallocated = false;
 
   final ScrollController _scrollCtrl = ScrollController();
@@ -172,7 +175,7 @@ class _DraftsPageState extends State<DraftsPage> {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<AppController>().resetDateRange();
+      if (mounted) context.read<AppController>().resetFilters();
     });
   }
 
@@ -194,6 +197,22 @@ class _DraftsPageState extends State<DraftsPage> {
         pos.maxScrollExtent > 0) {
       context.read<AppController>().loadMoreDrafts();
     }
+  }
+
+  /// Keeps the card being settled in view: it expands with its details, and
+  /// the panel below grows with every step.
+  void _showActiveCard() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final card = _activeCardKey.currentContext;
+      if (card == null) return;
+      // Each one only scrolls if that edge of the card is cut off.
+      for (final edge in [
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ]) {
+        Scrollable.ensureVisible(card, alignmentPolicy: edge);
+      }
+    });
   }
 
   void _openSettle(List<TransactionDto> drafts, {String? forId}) {
@@ -218,6 +237,8 @@ class _DraftsPageState extends State<DraftsPage> {
           );
         }
       });
+    } else {
+      _showActiveCard();
     }
   }
 
@@ -230,6 +251,18 @@ class _DraftsPageState extends State<DraftsPage> {
       _categoryId = null;
       _isUnallocated = false;
     });
+  }
+
+  /// Drafts picked for settling may no longer be on screen, so nothing stays
+  /// picked: a hidden draft must never be settled.
+  void _onFiltersChanged() {
+    _closeSettle();
+    setState(() {
+      _selected.clear();
+      _activeId = null;
+    });
+    _hasScrolled = false;
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
   }
 
   void _afterSuccess() {
@@ -247,30 +280,57 @@ class _DraftsPageState extends State<DraftsPage> {
     });
   }
 
-  void _toggleSelectAll(List<TransactionDto> drafts) {
-    setState(() {
-      if (_selected.length == drafts.length) {
-        _selected.clear();
-      } else {
-        _selected.addAll(drafts.map((tx) => tx.id));
-      }
-    });
+  /// The drafts of [group] that can be ticked now. Drafts settled together
+  /// share one type, so they must all be debit or all be credit. Empty when
+  /// nothing is ticked yet and [group] has both.
+  List<TransactionDto> _selectable(
+      List<TransactionDto> group, List<TransactionDto> drafts) {
+    final ticked = drafts.where((tx) => _selected.contains(tx.id));
+    final directions =
+        (ticked.isEmpty ? group : ticked).map((tx) => tx.direction).toSet();
+    if (directions.length != 1) return [];
+    return group.where((tx) => tx.direction == directions.first).toList();
   }
 
-  void _toggleDateGroup(String dateKey, List<TransactionDto> drafts) {
-    final groupIds = drafts
-        .where((tx) =>
-            (tx.transactionDate ?? tx.createdAt.substring(0, 10)) == dateKey)
-        .map((tx) => tx.id)
-        .toSet();
-    final allSelected = groupIds.every((id) => _selected.contains(id));
-    setState(() {
-      if (allSelected) {
-        _selected.removeAll(groupIds);
-      } else {
-        _selected.addAll(groupIds);
-      }
-    });
+  bool _allSelected(List<TransactionDto> group, List<TransactionDto> drafts) {
+    final selectable = _selectable(group, drafts);
+    return selectable.isNotEmpty &&
+        selectable.every((tx) => _selected.contains(tx.id));
+  }
+
+  /// Ticks or unticks a day. A day with both directions starts with the one
+  /// that has more drafts, or debits when equal, unless something is already
+  /// ticked: then that decides the direction.
+  void _toggleDay(List<TransactionDto> day, List<TransactionDto> drafts) {
+    final credits = day.where((tx) => tx.direction == 'credit').toList();
+    final debits = day.where((tx) => tx.direction != 'credit').toList();
+    if (_selected.isNotEmpty || credits.isEmpty || debits.isEmpty) {
+      _toggleSelection(day, drafts);
+      return;
+    }
+    final creditsFirst = credits.length > debits.length;
+    setState(() => _selected
+        .addAll((creditsFirst ? credits : debits).map((tx) => tx.id)));
+    showTopSnack(
+        context,
+        'Mixed entries found, selecting '
+        '${creditsFirst ? 'credits' : 'debits'} first');
+  }
+
+  /// Ticks a draft, a day or the whole list, or unticks it if already ticked.
+  void _toggleSelection(
+      List<TransactionDto> group, List<TransactionDto> drafts) {
+    final selectable = _selectable(group, drafts);
+    final ids = selectable.map((tx) => tx.id);
+    if (_allSelected(group, drafts)) {
+      setState(() => _selected.removeAll(ids.toList()));
+      return;
+    }
+    setState(() => _selected.addAll(ids));
+    if (selectable.length < group.length) {
+      showTopSnack(
+          context, "You can't select debit and credit transactions together");
+    }
   }
 
   List<String> _targetIds(List<TransactionDto> drafts) {
@@ -360,7 +420,7 @@ class _DraftsPageState extends State<DraftsPage> {
     return Column(
       children: [
         // ── Filter row ────────────────────────────────────────────────────
-        FilterRow(app: app),
+        FilterRow(app: app, onChanged: _onFiltersChanged),
 
         // ── Draft list ────────────────────────────────────────────────────
         Expanded(
@@ -373,7 +433,10 @@ class _DraftsPageState extends State<DraftsPage> {
                           size: 48,
                           color: cs.onSurfaceVariant.withAlpha(100)),
                       const SizedBox(height: 10),
-                      Text('No drafts',
+                      Text(
+                          app.hasFilters
+                              ? 'No drafts match these filters'
+                              : 'No drafts',
                           style: TextStyle(
                               color: cs.onSurfaceVariant,
                               fontWeight: FontWeight.w500)),
@@ -407,19 +470,21 @@ class _DraftsPageState extends State<DraftsPage> {
                         i - (app.draftsPage.isLoadingMore ? 1 : 0);
                     final item = flatItems[itemIndex];
                     if (item is _DateHeader) {
-                      final allGroupSelected = item.txIds.isNotEmpty &&
-                          item.txIds.every((id) => _selected.contains(id));
+                      final group = drafts
+                          .where((tx) => item.txIds.contains(tx.id))
+                          .toList();
                       return _DateSectionHeader(
                         header: item,
                         selectMode: _selectMode,
-                        allGroupSelected: allGroupSelected,
-                        onToggle: () => _toggleDateGroup(item.dateKey, drafts),
+                        allGroupSelected: _allSelected(group, drafts),
+                        onToggle: () => _toggleDay(group, drafts),
                       );
                     }
                     final tx = item as TransactionDto;
                     final isActive = tx.id == _activeId;
                     final isSelected = _selected.contains(tx.id);
                     return _DraftCard(
+                      key: isActive ? _activeCardKey : ValueKey(tx.id),
                       tx: tx,
                       accounts: app.accounts,
                       selectMode: _selectMode,
@@ -434,15 +499,15 @@ class _DraftsPageState extends State<DraftsPage> {
                           ? _categoryNameForId(_budgetId, _categoryId, app.budgets)
                           : null,
                       onTap: _selectMode
-                          ? () => setState(() {
-                                if (isSelected) {
-                                  _selected.remove(tx.id);
-                                } else {
-                                  _selected.add(tx.id);
-                                }
-                              })
+                          ? () => _toggleSelection([tx], drafts)
                           : _settling
-                              ? () => setState(() => _activeId = tx.id)
+                              ? () {
+                                  if (_committing) return;
+                                  // Tapped again: undo what the first tap opened
+                                  if (isActive) return _closeSettle();
+                                  setState(() => _activeId = tx.id);
+                                  _showActiveCard();
+                                }
                               : () => _openSettle(drafts, forId: tx.id),
                     );
                   },
@@ -471,6 +536,7 @@ class _DraftsPageState extends State<DraftsPage> {
                 _stype = type;
                 _step = _Step.budget;
               });
+              _showActiveCard();
             },
             onPickBudget: (id) {
               final pickedUnallocated = id == _kUnallocated;
@@ -484,6 +550,7 @@ class _DraftsPageState extends State<DraftsPage> {
                   _step = _Step.category;
                 }
               });
+              _showActiveCard();
               if (isCommit) {
                 final ids = _targetIds(drafts);
                 Future.microtask(() {
@@ -535,8 +602,8 @@ class _DraftsPageState extends State<DraftsPage> {
               _selected.clear();
             }),
             onSettleSelected: () => _openSettle(drafts),
-            onSelectAll: () => _toggleSelectAll(drafts),
-            onToggleDateGroup: (key) => _toggleDateGroup(key, drafts),
+            allSelected: _allSelected(drafts, drafts),
+            onSelectAll: () => _toggleSelection(drafts, drafts),
           ),
       ],
     );
@@ -576,8 +643,8 @@ class _BottomActionBar extends StatelessWidget {
     required this.onEnableMultiSelect,
     required this.onCancelMultiSelect,
     required this.onSettleSelected,
+    required this.allSelected,
     required this.onSelectAll,
-    required this.onToggleDateGroup,
   });
 
   final List<TransactionDto> drafts;
@@ -588,8 +655,8 @@ class _BottomActionBar extends StatelessWidget {
   final VoidCallback onEnableMultiSelect;
   final VoidCallback onCancelMultiSelect;
   final VoidCallback onSettleSelected;
+  final bool allSelected;
   final VoidCallback onSelectAll;
-  final void Function(String dateKey) onToggleDateGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -636,8 +703,6 @@ class _BottomActionBar extends StatelessWidget {
     }
 
     // ── Multi-select mode ─────────────────────────────────────────────
-    final allSelected = selectedCount == drafts.length && drafts.isNotEmpty;
-
     // Compute totals and unique-day count for selected transactions.
     double selCredit = 0, selDebit = 0;
     final selDays = <String>{};
@@ -1188,6 +1253,7 @@ class _OptionGrid extends StatelessWidget {
 
 class _DraftCard extends StatelessWidget {
   const _DraftCard({
+    super.key,
     required this.tx,
     required this.accounts,
     required this.selectMode,
@@ -1269,96 +1335,109 @@ class _DraftCard extends StatelessWidget {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-                      child: Row(
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Main content column
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                // Row 1: amount    description    [settle chips]
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      '${isDebit ? '−' : '+'} ₹${tx.amount}',
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                        color: accentColor,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.3,
+                                // Main content column
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      // Row 1: amount    description    [settle chips]
+                                      Row(
+                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            '${isDebit ? '−' : '+'} ₹${tx.amount}',
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                              color: accentColor,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: -0.3,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              _noteText(),
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                      color: cs.onSurfaceVariant),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          if (highlight)
+                                            _SettlePreviewChips(
+                                              type: settleType,
+                                              budget: settleBudgetName,
+                                              category: settleCategoryName,
+                                            ),
+                                        ],
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        _noteText(),
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                                color: cs.onSurfaceVariant),
-                                        overflow: TextOverflow.ellipsis,
+                                      const SizedBox(height: 3),
+                                      // Row 2: account with bank icon
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.account_balance_wallet_outlined,
+                                              size: 11,
+                                              color: cs.onSurfaceVariant.withAlpha(140)),
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              _accountName(),
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                      color: cs.onSurfaceVariant),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    if (highlight)
-                                      _SettlePreviewChips(
-                                        type: settleType,
-                                        budget: settleBudgetName,
-                                        category: settleCategoryName,
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(height: 3),
-                                // Row 2: account with bank icon
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.account_balance_wallet_outlined,
-                                        size: 11,
-                                        color: cs.onSurfaceVariant.withAlpha(140)),
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        _accountName(),
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                                color: cs.onSurfaceVariant),
-                                        overflow: TextOverflow.ellipsis,
+                                // Right column: action icon at top, date at bottom
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      if (selectMode)
+                                        Checkbox(
+                                          value: selected,
+                                          visualDensity: VisualDensity.compact,
+                                          onChanged: (_) => onTap?.call(),
+                                        )
+                                      else if (!settling)
+                                        Icon(Icons.chevron_right_rounded,
+                                            size: 16, color: cs.outlineVariant)
+                                      else
+                                        const SizedBox.shrink(),
+                                      Text(
+                                        du.formatDate(tx.transactionDate),
+                                        style: theme.textTheme.bodySmall?.copyWith(
+                                            color:
+                                                cs.onSurfaceVariant.withAlpha(150)),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                          // Right column: action icon at top, date at bottom
-                          Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (selectMode)
-                                  Checkbox(
-                                    value: selected,
-                                    visualDensity: VisualDensity.compact,
-                                    onChanged: (_) => onTap?.call(),
-                                  )
-                                else if (!settling)
-                                  Icon(Icons.chevron_right_rounded,
-                                      size: 16, color: cs.outlineVariant)
-                                else
-                                  const SizedBox.shrink(),
-                                Text(
-                                  du.formatDate(tx.transactionDate),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                      color:
-                                          cs.onSurfaceVariant.withAlpha(150)),
-                                ),
-                              ],
+                          if (highlight)
+                            TransactionDetails(
+                              tx: tx,
+                              accountName: _accountName(),
                             ),
-                          ),
                         ],
                       ),
                     ),

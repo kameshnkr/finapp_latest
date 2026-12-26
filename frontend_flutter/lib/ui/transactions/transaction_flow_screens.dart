@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/app_controller.dart';
+import '../widgets/date_filter_bar.dart';
 import 'add_draft_page.dart';
 import 'drafts_page.dart';
 import 'settled_page.dart';
@@ -12,10 +13,18 @@ import 'statement_upload_page.dart';
 // ══════════════════════════════════════════════════════════════════════════════
 
 class TransactionsScreen extends StatefulWidget {
-  const TransactionsScreen({super.key, this.initialTab = 1});
+  const TransactionsScreen({
+    super.key,
+    this.initialTab = 1,
+    this.settledFilters,
+  });
 
   /// 0 = Add Draft   1 = Drafts   2 = Settled
   final int initialTab;
+
+  /// Filters the Settled tab opens with. Only for [initialTab] 2, and only the
+  /// first time: coming back from another tab starts fresh, as always.
+  final FilterSelection? settledFilters;
 
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -24,10 +33,18 @@ class TransactionsScreen extends StatefulWidget {
 class _TransactionsScreenState extends State<TransactionsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabCtrl;
+  late final AppController _app;
+  late FilterSelection? _settledFilters = widget.settledFilters;
 
   @override
   void initState() {
     super.initState();
+    if (_settledFilters != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _settledFilters = null);
+      });
+    }
+    _app = context.read<AppController>();
     _tabCtrl = TabController(
       length: 3,
       vsync: this,
@@ -37,6 +54,9 @@ class _TransactionsScreenState extends State<TransactionsScreen>
 
   @override
   void dispose() {
+    // The draft count on the home screen comes from the same list, so it must
+    // not stay filtered. Deferred: listeners can't be notified during dispose.
+    Future.microtask(_app.resetFilters);
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -104,10 +124,10 @@ class _TransactionsScreenState extends State<TransactionsScreen>
       body: SafeArea(
         child: TabBarView(
           controller: _tabCtrl,
-          children: const [
-            _AddDraftContent(),
-            DraftsPage(),
-            SettledPage(),
+          children: [
+            const _AddDraftContent(),
+            const DraftsPage(),
+            SettledPage(initialFilters: _settledFilters),
           ],
         ),
       ),
