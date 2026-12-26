@@ -44,6 +44,12 @@ const updateSettledSchema = z.object({
   version: z.number().int().positive(),
 });
 
+/** Comma-separated ids in a query string. */
+const idListSchema = z
+  .string()
+  .regex(/^\d{1,19}(,\d{1,19})*$/)
+  .transform((s) => s.split(",").map((id) => BigInt(id)));
+
 const listQuerySchema = z.object({
   from: z.string().min(1, "from is required"),
   to: z.string().min(1, "to is required"),
@@ -56,6 +62,19 @@ const listQuerySchema = z.object({
       return isNaN(n) ? 50 : Math.min(Math.max(n, 1), 100);
     }),
   cursor: z.string().optional(),
+  /** Matches any of them. */
+  accountIds: idListSchema.optional(),
+});
+
+const settledQuerySchema = listQuerySchema.extend({
+  /** A budget id, or "none" for unallocated transactions. */
+  budgetId: z
+    .string()
+    .regex(/^(none|\d{1,19})$/)
+    .transform((s) => (s === "none" ? null : BigInt(s)))
+    .optional(),
+  /** Matches any of them. */
+  categoryIds: idListSchema.optional(),
 });
 
 function parseDateOrThrow(value: string, field: string): Date {
@@ -76,6 +95,7 @@ export async function listDrafts(
     to,
     limit: q.limit,
     cursor: q.cursor,
+    accountIds: q.accountIds,
   });
   res.json(result);
 }
@@ -84,7 +104,7 @@ export async function listSettled(
   req: AuthedRequest,
   res: Response
 ): Promise<void> {
-  const q = listQuerySchema.parse(req.query);
+  const q = settledQuerySchema.parse(req.query);
   const from = parseDateOrThrow(q.from, "from");
   const to = parseDateOrThrow(q.to, "to");
   const result = await txQuery.listForUserPaged(req.userId, "settled", {
@@ -92,6 +112,9 @@ export async function listSettled(
     to,
     limit: q.limit,
     cursor: q.cursor,
+    accountIds: q.accountIds,
+    budgetId: q.budgetId,
+    categoryIds: q.categoryIds,
   });
   res.json(result);
 }

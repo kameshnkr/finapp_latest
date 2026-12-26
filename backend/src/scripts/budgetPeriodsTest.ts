@@ -105,7 +105,10 @@ async function main(): Promise<void> {
   const balance = async () => (await accountRepo.getAccountForUser(pool, user, account))!.total_balance;
   const edit = async (
     id: bigint, today: string,
-    patch: Partial<{ budgetId: bigint | null; categoryId: bigint | null; amount: string; transactionType: TransactionType }>
+    patch: Partial<{
+      accountId: bigint; budgetId: bigint | null; categoryId: bigint | null; direction: "debit" | "credit";
+      amount: string; transactionType: TransactionType; note: string | null;
+    }>
   ) => {
     const t = (await txRepo.getTransactionForUser(pool, user, id))!;
     return updateSettledTransaction(user, id, {
@@ -309,6 +312,33 @@ async function main(): Promise<void> {
   v = await view(man, todayForUser());
   check("10d. a balance adjustment changes funds, not spent", [v.spent, v.fundsAvailable], ["0.00", "1090.00"]);
 
+  // ───────────────────────────────────────────────────────────────────────
+  console.log("\n11. Editing a statement transaction: labels only");
+  await txRepo.insertStatementDrafts(pool, user, account, [{
+    direction: "debit", amount: "70.00", description: "x", descriptionReadable: null,
+    transactionDate: "2026-03-20", statementSeq: 0, balanceAfter: null, fingerprint: `budgetperiods_${RUN_TAG}`,
+  }]);
+  const st = BigInt((await pool.query<{ id: string }>(
+    `SELECT id::text FROM transactions WHERE user_id = $1 AND source = 'statement'`, [user]
+  )).rows[0]!.id);
+  await settleDrafts(user, [st], "expense", man.id, man.food, "2026-03-20");
+  const secondAccount = (await accountRepo.insertAccount(pool, user, "Second Account", "0")).id;
+  const balanceBefore = await balance();
+  await checkRejects("11a. amount is refused", () => edit(st, "2026-03-20", { amount: "71.00" }), 400);
+  await checkRejects("11b. account is refused", () => edit(st, "2026-03-20", { accountId: secondAccount }), 400);
+  await checkRejects("11c. direction is refused",
+    () => edit(st, "2026-03-20", { direction: "credit", transactionType: "expense_refund" }), 400);
+  check("11d. and the balance is unchanged", await balance(), balanceBefore);
+  const relabelled = await edit(st, "2026-03-20", {
+    amount: "70", categoryId: null, transactionType: "transfer", budgetId: sch.id, note: "lunch",
+  });
+  check("11e. type, budget, category and note can change",
+    [relabelled.transaction_type, relabelled.budget_id?.toString(), relabelled.category_id, relabelled.note, relabelled.amount],
+    ["transfer", sch.id.toString(), null, "lunch", "70.00"]);
+  const own = await settle("10", "2026-03-20", "2026-03-20", man, man.food);
+  check("11f. a manual transaction's amount can still change",
+    (await edit(own.id, "2026-03-20", { amount: "12.00" })).amount, "12.00");
+
   const gaps = await pool.query(
     `SELECT 1 FROM (
        SELECT start_date, budget_id, closed_at,
@@ -322,7 +352,28 @@ async function main(): Promise<void> {
         OR ((closed_at IS NULL) <> (next_id IS NULL))`,
     [user]
   );
-  check("10e. no gaps or overlaps, and the active period is last, in every budget", gaps.rowCount, 0);
+  check("12. no gaps or overlaps, and the active period is last, in every budget", gaps.rowCount, 0);
+
+  // ───────────────────────────────────────────────────────────────────────
+  console.log("\n12. The type must fit the direction, also when Unallocated");
+  const moneyIn = await draft("40", "2026-03-20", "credit");
+  const moneyOut = await draft("30", "2026-03-20");
+  const start = parseFloat(await balance());
+  const moved = async () => parseFloat(await balance()) - start;
+  await checkRejects("12a. money in can't be an expense",
+    () => settleDrafts(user, [moneyIn], "expense", null, null, "2026-03-20"), 400);
+  await checkRejects("12b. money out can't be a refund",
+    () => settleDrafts(user, [moneyOut], "expense_refund", null, null, "2026-03-20"), 400);
+  await checkRejects("12c. nor can a mixed selection be an expense",
+    () => settleDrafts(user, [moneyOut, moneyIn], "expense", null, null, "2026-03-20"), 400);
+  check("12d. and the balance is unchanged", await moved(), 0);
+  await settleDrafts(user, [moneyIn], "expense_refund", null, null, "2026-03-20");
+  await settleDrafts(user, [moneyOut], "expense", null, null, "2026-03-20");
+  check("12e. matching types settle", await moved(), 10);
+  await checkRejects("12f. an edit can't break it either",
+    () => edit(moneyIn, "2026-03-20", { transactionType: "expense" }), 400);
+  await edit(moneyIn, "2026-03-20", { transactionType: "transfer" });
+  check("12g. transfer fits both, and the balance is right", await moved(), 10);
 }
 
 async function cleanup(): Promise<void> {

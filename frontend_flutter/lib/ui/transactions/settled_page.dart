@@ -9,6 +9,7 @@ import '../../core/date_utils.dart' as du;
 import '../../core/snack_utils.dart';
 import '../../utils/amount_formatter.dart';
 import '../widgets/date_filter_bar.dart';
+import 'transaction_details.dart';
 // ── Date-section helpers ───────────────────────────────────────────────────────
 
 class _DateHeader {
@@ -56,7 +57,10 @@ List<Object> _buildFlatItems(List<TransactionDto> txs) {
 }
 
 class SettledPage extends StatefulWidget {
-  const SettledPage({super.key});
+  const SettledPage({super.key, this.initialFilters});
+
+  /// Filters to open with. null = none.
+  final FilterSelection? initialFilters;
 
   @override
   State<SettledPage> createState() => _SettledPageState();
@@ -64,14 +68,26 @@ class SettledPage extends StatefulWidget {
 
 class _SettledPageState extends State<SettledPage> {
   String? _editingId;
+  // Kept here, not in the cards, so they stay open while scrolled away.
+  final Set<String> _expandedIds = {};
   final ScrollController _scrollCtrl = ScrollController();
+  // Until the first filters are loaded, the list is still the unfiltered one.
+  late bool _opening = widget.initialFilters != null;
 
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<AppController>().resetDateRange();
+    final filters = widget.initialFilters;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final app = context.read<AppController>();
+      if (filters == null) {
+        app.resetFilters();
+        return;
+      }
+      await applyFilterSelection(context, app, filters);
+      if (mounted) setState(() => _opening = false);
     });
   }
 
@@ -88,6 +104,11 @@ class _SettledPageState extends State<SettledPage> {
     }
   }
 
+  void _onFiltersChanged() {
+    setState(() => _editingId = null);
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
@@ -101,12 +122,16 @@ class _SettledPageState extends State<SettledPage> {
     return Column(
       children: [
         // ── Filter row ────────────────────────────────────────────────────
-        FilterRow(app: app),
+        FilterRow(
+          app: app,
+          showBudgets: true,
+          onChanged: _onFiltersChanged,
+        ),
 
-        if (list.isEmpty && !app.settledPage.isLoadingMore)
+        if (_opening || (list.isEmpty && !app.settledPage.isLoadingMore))
           Expanded(
             child: Center(
-              child: app.loading
+              child: _opening || app.loading
                   ? const CircularProgressIndicator()
                   : Column(
                       mainAxisSize: MainAxisSize.min,
@@ -114,7 +139,10 @@ class _SettledPageState extends State<SettledPage> {
                         Icon(Icons.task_alt_rounded,
                             size: 48, color: cs.onSurfaceVariant.withAlpha(100)),
                         const SizedBox(height: 10),
-                        Text('No settled transactions',
+                        Text(
+                            app.hasFilters
+                                ? 'No transactions match these filters'
+                                : 'No settled transactions',
                             style: TextStyle(
                                 color: cs.onSurfaceVariant,
                                 fontWeight: FontWeight.w500)),
@@ -148,10 +176,15 @@ class _SettledPageState extends State<SettledPage> {
                 final t = item as TransactionDto;
                 final editing = _editingId == t.id;
                 return _SettledCard(
+                  key: ValueKey(t.id),
                   tx: t,
                   accounts: app.accounts,
                   budgets: app.budgets,
                   editing: editing,
+                  expanded: _expandedIds.contains(t.id),
+                  onToggle: () => setState(() {
+                    if (!_expandedIds.remove(t.id)) _expandedIds.add(t.id);
+                  }),
                   onEdit: () => setState(() => _editingId = t.id),
                   onCancel: () => setState(() => _editingId = null),
                   onSaved: () => setState(() => _editingId = null),
@@ -215,10 +248,13 @@ class _DateSectionHeader extends StatelessWidget {
 
 class _SettledCard extends StatefulWidget {
   const _SettledCard({
+    super.key,
     required this.tx,
     required this.accounts,
     required this.budgets,
     required this.editing,
+    required this.expanded,
+    required this.onToggle,
     required this.onEdit,
     required this.onCancel,
     required this.onSaved,
@@ -228,6 +264,8 @@ class _SettledCard extends StatefulWidget {
   final List<AccountDto> accounts;
   final List<BudgetDto> budgets;
   final bool editing;
+  final bool expanded;
+  final VoidCallback onToggle;
   final VoidCallback onEdit;
   final VoidCallback onCancel;
   final VoidCallback onSaved;
@@ -382,6 +420,7 @@ class _SettledCardState extends State<_SettledCard> {
                   child: widget.editing
                       ? _EditBody(
                           tx: t,
+                          accountName: _accountName(),
                           accounts: widget.accounts,
                           budgets: widget.budgets,
                           accountId: _accountId,
@@ -415,6 +454,8 @@ class _SettledCardState extends State<_SettledCard> {
                           onCancel: widget.onCancel,
                         )
                       : _ReadBody(
+                          expanded: widget.expanded,
+                          onToggle: widget.onToggle,
                           tx: t,
                           accentColor: accentColor,
                           accountName: _accountName(),
@@ -440,6 +481,8 @@ class _SettledCardState extends State<_SettledCard> {
 
 class _ReadBody extends StatelessWidget {
   const _ReadBody({
+    required this.expanded,
+    required this.onToggle,
     required this.tx,
     required this.accentColor,
     required this.accountName,
@@ -448,6 +491,8 @@ class _ReadBody extends StatelessWidget {
     this.onEdit,
   });
 
+  final bool expanded;
+  final VoidCallback onToggle;
   final TransactionDto tx;
   final Color accentColor;
   final String accountName;
@@ -485,78 +530,96 @@ class _ReadBody extends StatelessWidget {
     if (note != null && note.isNotEmpty) secondaryParts.add(note);
     final secondaryLine = secondaryParts.join(' › ');
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Row 1: amount  account                       edit icon
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                '${isDebit ? '−' : '+'} ₹${tx.amount}',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: accentColor,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  accountName,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.onSurfaceVariant),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (onEdit != null) ...[
-                const SizedBox(width: 6),
-                GestureDetector(
-                  onTap: onEdit,
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Icon(Icons.edit_outlined,
-                        size: 12, color: cs.onSurfaceVariant),
+    return InkWell(
+      onTap: onToggle,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Row 1: amount  account                       edit icon
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  '${isDebit ? '−' : '+'} ₹${tx.amount}',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: accentColor,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
                   ),
                 ),
-              ],
-            ],
-          ),
-
-          const SizedBox(height: 4),
-
-          // Row 2: [type badge]  budget · category · note      date
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              _TypeBadge(label: _typeLabel(tx.transactionType)),
-              if (secondaryLine.isNotEmpty) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    secondaryLine,
+                    accountName,
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: cs.onSurfaceVariant),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ] else
-                const Spacer(),
-              const SizedBox(width: 6),
-              Text(
-                du.formatDate(tx.transactionDate),
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.onSurfaceVariant.withAlpha(150)),
+                if (onEdit != null) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: onEdit,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Icon(Icons.edit_outlined,
+                          size: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+
+            const SizedBox(height: 4),
+
+            // Row 2: [type badge]  budget · category · note      date
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                _TypeBadge(label: _typeLabel(tx.transactionType)),
+                // Expanded, the details below show these in full
+                if (secondaryLine.isNotEmpty && !expanded) ...[
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      secondaryLine,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                const SizedBox(width: 6),
+                Text(
+                  du.formatDate(tx.transactionDate),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: cs.onSurfaceVariant.withAlpha(150)),
+                ),
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: cs.onSurfaceVariant.withAlpha(150),
+                ),
+              ],
+            ),
+            if (expanded)
+              TransactionDetails(
+                tx: tx,
+                accountName: accountName,
+                budgetName: tx.budgetId == null ? 'Unallocated' : budgetName,
+                categoryName: tx.categoryId == null ? null : categoryName,
               ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -613,6 +676,7 @@ class _InfoPill extends StatelessWidget {
 class _EditBody extends StatelessWidget {
   const _EditBody({
     required this.tx,
+    required this.accountName,
     required this.accounts,
     required this.budgets,
     required this.accountId,
@@ -636,6 +700,7 @@ class _EditBody extends StatelessWidget {
   });
 
   final TransactionDto tx;
+  final String accountName;
   final List<AccountDto> accounts;
   final List<BudgetDto> budgets;
   final String accountId;
@@ -660,6 +725,7 @@ class _EditBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final fromStatement = tx.source == 'statement';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -687,59 +753,72 @@ class _EditBody extends StatelessWidget {
                   borderRadius: BorderRadius.circular(2)),
             ),
 
-          // Transaction fields
-          Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  initialValue: accountId,
-                  items: accounts
-                      .map((a) =>
-                          DropdownMenuItem(value: a.id, child: Text(a.name)))
-                      .toList(),
-                  onChanged: (v) => onAccountChanged(v!),
-                  decoration: const InputDecoration(
-                      labelText: 'Account', isDense: true),
+          // What the bank reported is fixed; only how it is labelled can change
+          if (fromStatement)
+            _StatementFacts(tx: tx, accountName: accountName)
+          else ...[
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: accountId,
+                    items: accounts
+                        .map((a) =>
+                            DropdownMenuItem(value: a.id, child: Text(a.name)))
+                        .toList(),
+                    onChanged: (v) => onAccountChanged(v!),
+                    decoration: const InputDecoration(
+                        labelText: 'Account', isDense: true),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: direction,
-                  items: const [
-                    DropdownMenuItem(
-                        value: 'debit', child: Text('Debit')),
-                    DropdownMenuItem(
-                        value: 'credit', child: Text('Credit')),
-                  ],
-                  onChanged: (v) => onDirectionChanged(v!),
-                  decoration: const InputDecoration(
-                      labelText: 'Direction', isDense: true),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: direction,
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'debit', child: Text('Debit')),
+                      DropdownMenuItem(
+                          value: 'credit', child: Text('Credit')),
+                    ],
+                    onChanged: (v) => onDirectionChanged(v!),
+                    decoration: const InputDecoration(
+                        labelText: 'Direction', isDense: true),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            initialValue: amount,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-                labelText: 'Amount',
-                prefixText: '₹ ',
-                isDense: true),
-            onChanged: onAmountChanged,
-          ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              initialValue: amount,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                  labelText: 'Amount',
+                  prefixText: '₹ ',
+                  isDense: true),
+              onChanged: onAmountChanged,
+            ),
+          ],
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: type,
-            items: const [
-              DropdownMenuItem(value: 'expense', child: Text('Expense')),
-              DropdownMenuItem(
-                  value: 'expense_refund', child: Text('Expense Refund')),
-              DropdownMenuItem(
-                  value: 'transfer', child: Text('Transfer')),
+            items: [
+              for (final (value, label) in const [
+                ('expense', 'Expense'),
+                ('expense_refund', 'Expense Refund'),
+                ('transfer', 'Transfer'),
+              ])
+                // With a fixed direction, only the types that fit it
+                if (!fromStatement ||
+                    value == tx.transactionType ||
+                    value == 'transfer' ||
+                    value == (direction == 'debit' ? 'expense' : 'expense_refund'))
+                  DropdownMenuItem(value: value, child: Text(label)),
             ],
             onChanged: (v) => onTypeChanged(v!),
             decoration:
@@ -750,6 +829,7 @@ class _EditBody extends StatelessWidget {
               type == 'transfer') ...[
             const SizedBox(height: 10),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               value: budgetId,
               items: [
                 const DropdownMenuItem<String?>(
@@ -767,6 +847,7 @@ class _EditBody extends StatelessWidget {
                 budget != null) ...[
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: categoryId,
                 items: [
                   ...budget!.categories.map((c) =>
@@ -805,6 +886,38 @@ class _EditBody extends StatelessWidget {
                 label: const Text('Save'),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The fixed part of a statement transaction, in place of its input fields.
+class _StatementFacts extends StatelessWidget {
+  const _StatementFacts({required this.tx, required this.accountName});
+  final TransactionDto tx;
+  final String accountName;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDebit = tx.direction == 'debit';
+    return Text.rich(
+      TextSpan(
+        text: '${isDebit ? '−' : '+'} ₹${tx.amount}',
+        style: theme.textTheme.titleMedium?.copyWith(
+          color: isDebit ? AppColors.loss : AppColors.gain,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        children: [
+          TextSpan(
+            text: '   $accountName',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              letterSpacing: 0,
+            ),
           ),
         ],
       ),

@@ -60,13 +60,21 @@ export type PageParams = {
   from: Date;
   to: Date;
   limit: number;
-  /**
-   * YYYY-MM-DD effective-date cursor:
-   *   COALESCE(transaction_date, created_at::date) of the oldest loaded row.
-   */
-  cursorDate?: string;
-  /** ID tie-breaker cursor */
-  cursorId?: bigint;
+  /** Position of the last row already loaded; the page starts after it. */
+  cursor?: PageCursor;
+  /** Any of these accounts; empty or undefined = every account. */
+  accountIds?: bigint[];
+  /** null = unallocated only, undefined = every budget. */
+  budgetId?: bigint | null;
+  /** Any of these categories; empty or undefined = every category. */
+  categoryIds?: bigint[];
+};
+
+/** Must hold every column the list is sorted by, or rows get skipped or repeated. */
+export type PageCursor = {
+  date: string; // YYYY-MM-DD
+  statementSeq: number | null;
+  id: bigint;
 };
 
 const SELECT_COLS = `id, user_id, account_id, budget_id, category_id, direction, amount::text, status, source,
@@ -76,16 +84,33 @@ export async function listTransactionsPaged(
   pool: Db,
   params: PageParams
 ): Promise<PagedResult> {
-  const { userId, status, from, to, limit, cursorDate, cursorId } = params;
-  const hasCursor = cursorDate !== undefined && cursorId !== undefined;
-  const fetchLimit = limit + 1;
-  // from/to arrive as full ISO timestamptz strings from the frontend; compare
-  // them as calendar days in the user's timezone, like transaction_date itself.
-  const cursorClause = hasCursor
-    ? `AND (transaction_date, id) < ($4::date, $5::bigint)`
-    : "";
+  const { userId, status, from, to, limit, cursor, accountIds, budgetId, categoryIds } = params;
   const statusLiteral = status === "draft" ? "'draft'" : "'settled'";
 
+  const values: unknown[] = [userId, from, to];
+  const bind = (value: unknown) => `$${values.push(value)}`;
+  const extra: string[] = [];
+  if (accountIds?.length) {
+    extra.push(`AND account_id = ANY(${bind(accountIds)}::bigint[])`);
+  }
+  if (budgetId === null) {
+    extra.push("AND budget_id IS NULL");
+  } else if (budgetId !== undefined) {
+    extra.push(`AND budget_id = ${bind(budgetId)}`);
+  }
+  if (categoryIds?.length) {
+    extra.push(`AND category_id = ANY(${bind(categoryIds)}::bigint[])`);
+  }
+  if (cursor) {
+    // -1 sorts manual transactions (no statement position) last within a day.
+    extra.push(
+      `AND (transaction_date, COALESCE(statement_seq, -1), id)
+         < (${bind(cursor.date)}::date, ${bind(cursor.statementSeq ?? -1)}::int, ${bind(cursor.id)}::bigint)`
+    );
+  }
+
+  // from/to arrive as full ISO timestamptz strings from the frontend; compare
+  // them as calendar days in the user's timezone, like transaction_date itself.
   const r = await pool.query<TransactionRow>(
     `SELECT ${SELECT_COLS}
      FROM transactions
@@ -93,12 +118,10 @@ export async function listTransactionsPaged(
        AND status = ${statusLiteral}
        AND transaction_date >= ($2::timestamptz AT TIME ZONE '${USER_TIMEZONE}')::date
        AND transaction_date <= ($3::timestamptz AT TIME ZONE '${USER_TIMEZONE}')::date
-       ${cursorClause}
-     ORDER BY transaction_date DESC, statement_seq DESC NULLS LAST, id DESC
-     LIMIT $${hasCursor ? 6 : 4}`,
-    hasCursor
-      ? [userId, from, to, cursorDate, cursorId, fetchLimit]
-      : [userId, from, to, fetchLimit]
+       ${extra.join("\n       ")}
+     ORDER BY transaction_date DESC, COALESCE(statement_seq, -1) DESC, id DESC
+     LIMIT ${bind(limit + 1)}`,
+    values
   );
 
   const rows = r.rows;

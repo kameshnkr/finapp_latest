@@ -141,9 +141,9 @@ void main() {
         spent: '3500.00',
         fundsAvailable: '-250.00',
         categories: [
-          PeriodCategoryDto(name: 'A rather long category name that must not overflow',
+          PeriodCategoryDto(id: '11', name: 'A rather long category name that must not overflow',
               categoryType: 'variable', estimated: '1000.00', spent: '1500.00', remaining: '-500.00'),
-          PeriodCategoryDto(name: 'Rent', categoryType: 'fixed', estimated: '2000.00', spent: '2000.00', remaining: '0.00'),
+          PeriodCategoryDto(id: '12', name: 'Rent', categoryType: 'fixed', estimated: '2000.00', spent: '2000.00', remaining: '0.00'),
         ],
       ),
       BudgetPeriodDto(
@@ -157,7 +157,7 @@ void main() {
     ];
     await tester.pumpWidget(MaterialApp(
       theme: buildFinappTheme(),
-      home: Scaffold(body: PreviousPeriodsSheet(budgetName: 'Monthly Regular', periods: Future.value(periods))),
+      home: Scaffold(body: PreviousPeriodsSheet(budgetId: '1', budgetName: 'Monthly Regular', load: () async => periods)),
     ));
     await tester.pumpAndSettle();
 
@@ -192,7 +192,7 @@ void main() {
             onPressed: () => showModalBottomSheet<void>(
               context: context,
               isScrollControlled: true,
-              builder: (_) => PreviousPeriodsSheet(budgetName: 'Monthly Regular', periods: Future.value([])),
+              builder: (_) => PreviousPeriodsSheet(budgetId: '1', budgetName: 'Monthly Regular', load: () async => []),
             ),
             child: const Text('open'),
           ),
@@ -212,7 +212,7 @@ void main() {
   testWidgets('previous periods: empty and failed states', (tester) async {
     Future<void> show(Future<List<BudgetPeriodDto>> f) async {
       await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: PreviousPeriodsSheet(key: UniqueKey(), budgetName: 'Monthly Regular', periods: f)),
+        home: Scaffold(body: PreviousPeriodsSheet(key: UniqueKey(), budgetId: '1', budgetName: 'Monthly Regular', load: () => f)),
       ));
       await tester.pumpAndSettle();
     }

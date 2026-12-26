@@ -154,7 +154,7 @@ class _BudgetCard extends StatelessWidget {
                         style: theme.textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600)),
                   ),
-                  Icon(Icons.fullscreen,
+                  Icon(Icons.chevron_right_rounded,
                       size: 20, color: cs.onSurfaceVariant),
                 ],
               ),

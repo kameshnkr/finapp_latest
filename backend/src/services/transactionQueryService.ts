@@ -22,20 +22,27 @@ function effectiveDateStr(row: txRepo.TransactionRow): string {
 export async function listForUserPaged(
   userId: bigint,
   status: TxStatus,
-  params: { from: Date; to: Date; limit: number; cursor?: string }
+  params: {
+    from: Date;
+    to: Date;
+    limit: number;
+    cursor?: string;
+    accountIds?: bigint[];
+    budgetId?: bigint | null;
+    categoryIds?: bigint[];
+  }
 ): Promise<TxPageResult> {
-  let cursorDate: string | undefined;
-  let cursorId: bigint | undefined;
+  let cursor: txRepo.PageCursor | undefined;
 
   if (params.cursor) {
     try {
       const decoded = JSON.parse(
         Buffer.from(params.cursor, "base64url").toString("utf8")
-      ) as { d: string; id: string };
+      ) as { d: string; s: number | null; id: string };
       // Basic YYYY-MM-DD validation
       if (!/^\d{4}-\d{2}-\d{2}$/.test(decoded.d)) throw new Error("bad date");
-      cursorDate = decoded.d;
-      cursorId = BigInt(decoded.id);
+      if (decoded.s !== null && !Number.isInteger(decoded.s)) throw new Error("bad position");
+      cursor = { date: decoded.d, statementSeq: decoded.s, id: BigInt(decoded.id) };
     } catch {
       throw new HttpError(400, "Invalid cursor");
     }
@@ -47,16 +54,22 @@ export async function listForUserPaged(
     from: params.from,
     to: params.to,
     limit: params.limit,
-    cursorDate,
-    cursorId,
+    cursor,
+    accountIds: params.accountIds,
+    budgetId: params.budgetId,
+    categoryIds: params.categoryIds,
   });
 
   let nextCursor: string | null = null;
   if (result.hasMore && result.rows.length > 0) {
-    // Last row in DESC result = oldest — use its effective date as next cursor
+    // Last row in DESC result = oldest — the next page starts after it
     const oldest = result.rows[result.rows.length - 1]!;
     nextCursor = Buffer.from(
-      JSON.stringify({ d: effectiveDateStr(oldest), id: oldest.id.toString() })
+      JSON.stringify({
+        d: effectiveDateStr(oldest),
+        s: oldest.statement_seq,
+        id: oldest.id.toString(),
+      })
     ).toString("base64url");
   }
 

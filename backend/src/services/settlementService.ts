@@ -78,6 +78,14 @@ export async function applySettlement(
   categoryId: bigint | null,
   currentCategoryId: bigint | null = null
 ): Promise<void> {
+  // Checked with or without a budget: the type decides which way the balance moves
+  if (transactionType === "expense" && tx.direction !== "debit") {
+    throw new HttpError(400, "Expense is only for money going out");
+  }
+  if (transactionType === "expense_refund" && tx.direction !== "credit") {
+    throw new HttpError(400, "Refund is only for money coming in");
+  }
+
   if (transactionType === "transfer") {
     if (categoryId !== null) throw new HttpError(400, "Transfer must not include a category");
     if (budgetId !== null) await assertBudgetOwned(client, userId, budgetId);
@@ -85,13 +93,6 @@ export async function applySettlement(
     if (!categoryId) throw new HttpError(400, "Category required when budget is specified");
     await assertBudgetOwned(client, userId, budgetId);
     await assertCategoryInBudget(client, budgetId, categoryId, currentCategoryId);
-
-    if (transactionType === "expense" && tx.direction !== "debit") {
-      throw new HttpError(400, "Expense settlements expect a debited draft");
-    }
-    if (transactionType === "expense_refund" && tx.direction !== "credit") {
-      throw new HttpError(400, "Expense refund settlements expect a credited draft");
-    }
   }
 
   await moveMoney(client, userId, tx, budgetId, balanceDelta(tx, transactionType).toFixed(2));
