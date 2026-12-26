@@ -6,6 +6,7 @@ import '../../core/snack_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import '../../utils/period_labels.dart';
 import '../widgets/app_numpad.dart';
 import '../widgets/app_textpad.dart';
 
@@ -24,6 +25,9 @@ class _AddDraftPageState extends State<AddDraftPage> {
   String? _direction;
   String? _accountId;
   String _note = '';
+
+  /// null = today
+  DateTime? _date;
   bool _saving = false;
 
   void _reset() => setState(() {
@@ -32,6 +36,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
         _direction = null;
         _accountId = null;
         _note = '';
+        _date = null;
         _saving = false;
       });
 
@@ -47,6 +52,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
         direction: dir,
         amount: _normalizeAmount(_amount),
         note: _note.isEmpty ? null : _note,
+        transactionDate: _date == null ? null : apiDate(_date!),
       );
       await app.refreshDraftsOnly();
       if (!mounted) return;
@@ -57,6 +63,18 @@ class _AddDraftPageState extends State<AddDraftPage> {
       setState(() => _saving = false);
       showTopSnack(context, 'Error: $e');
     }
+  }
+
+  Future<void> _pickDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date ?? today,
+      firstDate: DateTime(today.year - 5),
+      lastDate: today,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _date = picked == today ? null : picked);
   }
 
   String _normalizeAmount(String raw) {
@@ -156,6 +174,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
                       color: cs.onSurfaceVariant,
                       bgColor: cs.surfaceContainerHighest,
                     ),
+                  _DateChip(date: _date, onTap: _saving ? null : _pickDate),
                 ],
               ),
             ],
@@ -442,6 +461,49 @@ class _ContextChip extends StatelessWidget {
               fontSize: 12,
               color: color,
               fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+// ── Date chip ─────────────────────────────────────────────────────────────────
+
+/// Quiet while it says "Today"; only needs a tap to change the date.
+class _DateChip extends StatelessWidget {
+  const _DateChip({required this.date, required this.onTap});
+
+  /// null = today
+  final DateTime? date;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final color = date == null ? cs.onSurfaceVariant : cs.primary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withAlpha(60)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.calendar_today_outlined, size: 11, color: color),
+            const SizedBox(width: 5),
+            Text(
+              date == null ? 'Today' : shortDate(date!),
+              style: TextStyle(
+                fontSize: 12,
+                color: color,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

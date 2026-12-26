@@ -17,7 +17,8 @@ String compactAmount(double v) {
 
 /// Truncates [val] to 2 decimal places and strips trailing zeros.
 String _fmt(double val) {
-  final truncated = (val * 100).floor() / 100;
+  // The tiny allowance undoes float error: 2.3 * 100 is 229.99999999999997.
+  final truncated = (val * 100 + 1e-6).floor() / 100;
   final raw = truncated.toStringAsFixed(2);
   var trimmed = raw.replaceAll(RegExp(r'0+$'), '');
   if (trimmed.endsWith('.')) trimmed = trimmed.substring(0, trimmed.length - 1);

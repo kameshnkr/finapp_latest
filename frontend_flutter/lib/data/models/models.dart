@@ -86,6 +86,31 @@ class CategoryDto {
   );
 }
 
+/// A deleted category: hidden, but old transactions still belong to it.
+class ArchivedCategoryDto {
+  ArchivedCategoryDto({
+    required this.id,
+    required this.name,
+    required this.categoryType,
+    required this.spent,
+  });
+
+  final String id;
+  final String name;
+  final String categoryType;
+
+  /// Spent in the current period
+  final String spent;
+
+  factory ArchivedCategoryDto.fromJson(Map<String, dynamic> j) =>
+      ArchivedCategoryDto(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        categoryType: j['categoryType'] as String? ?? 'variable',
+        spent: j['spent'] as String,
+      );
+}
+
 class BudgetDto {
   BudgetDto({
     required this.id,
@@ -100,6 +125,7 @@ class BudgetDto {
     required this.allocationCount,
     required this.version,
     required this.categories,
+    this.archivedCategories = const [],
   });
 
   final String id;
@@ -120,6 +146,7 @@ class BudgetDto {
   final int allocationCount;
   final int version;
   final List<CategoryDto> categories;
+  final List<ArchivedCategoryDto> archivedCategories;
 
   factory BudgetDto.fromJson(Map<String, dynamic> j) {
     final cats = (j['categories'] as List<dynamic>? ?? [])
@@ -138,6 +165,9 @@ class BudgetDto {
       allocationCount: j['allocationCount'] as int? ?? 0,
       version: j['version'] as int,
       categories: cats,
+      archivedCategories: (j['archivedCategories'] as List<dynamic>? ?? [])
+          .map((e) => ArchivedCategoryDto.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }
@@ -205,32 +235,96 @@ class TransactionDto {
   );
 }
 
-class BudgetSnapshotDto {
-  BudgetSnapshotDto({
+/// A finished budget period. Dates are plain YYYY-MM-DD calendar days.
+class BudgetPeriodDto {
+  BudgetPeriodDto({
     required this.id,
+    required this.endDate,
     required this.estimated,
     required this.spent,
-    required this.fundsAvailable,
-    this.periodStart,
-    this.periodEnd,
+    required this.categories,
+    this.startDate,
+    this.fundsAvailable,
   });
 
   final String id;
+
+  /// null = since the beginning
+  final String? startDate;
+
+  /// Last day of the period
+  final String endDate;
   final String estimated;
   final String spent;
-  final String fundsAvailable;
-  final String? periodStart;
-  final String? periodEnd;
 
-  factory BudgetSnapshotDto.fromJson(Map<String, dynamic> j) =>
-      BudgetSnapshotDto(
-        id: j['id'] as String,
+  /// Funds left when it ended; null when that was never recorded
+  final String? fundsAvailable;
+  final List<PeriodCategoryDto> categories;
+
+  factory BudgetPeriodDto.fromJson(Map<String, dynamic> j) => BudgetPeriodDto(
+    id: j['id'] as String,
+    startDate: j['startDate'] as String?,
+    endDate: j['endDate'] as String,
+    estimated: j['estimated'] as String,
+    spent: j['spent'] as String,
+    fundsAvailable: j['fundsAvailable'] as String?,
+    categories: (j['categories'] as List<dynamic>? ?? [])
+        .map((e) => PeriodCategoryDto.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class PeriodCategoryDto {
+  PeriodCategoryDto({
+    required this.name,
+    required this.categoryType,
+    required this.estimated,
+    required this.spent,
+    required this.remaining,
+  });
+
+  final String name;
+
+  /// 'fixed' | 'variable'
+  final String categoryType;
+  final String estimated;
+  final String spent;
+  final String remaining;
+
+  factory PeriodCategoryDto.fromJson(Map<String, dynamic> j) =>
+      PeriodCategoryDto(
+        name: j['name'] as String,
+        categoryType: j['categoryType'] as String? ?? 'variable',
         estimated: j['estimated'] as String,
         spent: j['spent'] as String,
-        fundsAvailable: j['fundsAvailable'] as String,
-        periodStart: j['periodStart'] as String?,
-        periodEnd: j['periodEnd'] as String?,
+        remaining: j['remaining'] as String,
       );
+}
+
+/// How many just-settled transactions landed in one period.
+class SettledPeriodDto {
+  SettledPeriodDto({
+    required this.count,
+    this.startDate,
+    this.endDate,
+    this.isActive,
+  });
+
+  final int count;
+  final String? startDate;
+
+  /// Last day of the period; null when it is open-ended
+  final String? endDate;
+
+  /// null = outside every period of the budget
+  final bool? isActive;
+
+  factory SettledPeriodDto.fromJson(Map<String, dynamic> j) => SettledPeriodDto(
+    count: j['count'] as int,
+    startDate: j['startDate'] as String?,
+    endDate: j['endDate'] as String?,
+    isActive: j['isActive'] as bool?,
+  );
 }
 
 // ══════════════════════════════════════════════════════════════════════════

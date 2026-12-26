@@ -1,9 +1,13 @@
+import type { PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import type { TransactionRow } from "../repositories/transactionRepository.js";
 import * as accountRepo from "../repositories/accountRepository.js";
+import * as periodRepo from "../repositories/budgetPeriodRepository.js";
 import type { Direction, TransactionType } from "../types/domain.js";
+import { ensurePeriodFor, ensurePeriods, lockBudget } from "./budgetPeriodService.js";
 import { applySettlement, revertSettlement } from "./settlementService.js";
+import { addDays, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
 
 export async function createDraft(
@@ -11,8 +15,13 @@ export async function createDraft(
   accountId: bigint,
   direction: Direction,
   amount: string,
-  note: string | null
+  note: string | null,
+  transactionDate?: CalendarDate
 ): Promise<TransactionRow> {
+  const today = todayForUser();
+  const date = transactionDate ?? today;
+  if (date > today) throw new HttpError(400, "Transaction date can't be in the future");
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -27,7 +36,8 @@ export async function createDraft(
       accountId,
       direction,
       amount,
-      note
+      note,
+      date
     );
     await client.query("COMMIT");
     return row;
@@ -39,13 +49,42 @@ export async function createDraft(
   }
 }
 
+/** How many settled transactions landed in one period of their budget. */
+export type SettledPeriod = {
+  startDate: CalendarDate | null;
+  /** Last day, inclusive. null for an open-ended period. */
+  endDate: CalendarDate | null;
+  /** null when the transactions fall outside every period of the budget */
+  isActive: boolean | null;
+  count: number;
+};
+
+/**
+ * Locks a budget and gets its periods ready for transactions on these dates.
+ * Must run before any money moves, so a period that is due to end is closed
+ * with the funds it really had.
+ */
+async function preparePeriods(
+  client: PoolClient,
+  userId: bigint,
+  budgetId: bigint,
+  dates: CalendarDate[],
+  today: CalendarDate
+): Promise<void> {
+  const budget = await lockBudget(client, userId, budgetId);
+  await ensurePeriods(client, budget, today);
+  const earliest = [...dates].sort()[0];
+  if (earliest) await ensurePeriodFor(client, budget, earliest);
+}
+
 export async function settleDrafts(
   userId: bigint,
   transactionIds: bigint[],
   transactionType: TransactionType,
   budgetId: bigint | null,
-  categoryId: bigint | null
-): Promise<void> {
+  categoryId: bigint | null,
+  today: CalendarDate = todayForUser()
+): Promise<SettledPeriod[]> {
   if (transactionIds.length === 0) throw new HttpError(400, "No transactions");
 
   const client = await pool.connect();
@@ -65,6 +104,9 @@ export async function settleDrafts(
       }
     }
 
+    const dates = rows.flatMap((t) => (t.transaction_date ? [t.transaction_date] : []));
+    if (budgetId !== null) await preparePeriods(client, userId, budgetId, dates, today);
+
     for (const t of rows) {
       await applySettlement(client, userId, t, transactionType, budgetId, categoryId);
     }
@@ -76,7 +118,17 @@ export async function settleDrafts(
       categoryId,
       transactionType
     );
+    const periods =
+      budgetId !== null && transactionType !== "transfer"
+        ? await periodRepo.countDatesByPeriod(client, budgetId, dates)
+        : [];
     await client.query("COMMIT");
+    return periods.map((p) => ({
+      startDate: p.start_date,
+      endDate: p.end_date ? addDays(p.end_date, -1) : null,
+      isActive: p.is_active,
+      count: p.count,
+    }));
   } catch (e) {
     await client.query("ROLLBACK");
     throw e;
@@ -97,7 +149,8 @@ export async function updateSettledTransaction(
     transactionType: TransactionType;
     note: string | null;
     version: number;
-  }
+  },
+  today: CalendarDate = todayForUser()
 ): Promise<TransactionRow> {
   const client = await pool.connect();
   try {
@@ -121,6 +174,16 @@ export async function updateSettledTransaction(
     );
     if (!acc) throw new HttpError(404, "Account not found");
 
+    // Both budgets, in a fixed order so two edits can't wait on each other
+    const budgetIds = [current.budget_id, body.budgetId]
+      .flatMap((id) => (id === null ? [] : [id.toString()]))
+      .filter((id, i, all) => all.indexOf(id) === i)
+      .sort();
+    const dates = current.transaction_date ? [current.transaction_date] : [];
+    for (const id of budgetIds) {
+      await preparePeriods(client, userId, BigInt(id), dates, today);
+    }
+
     await revertSettlement(client, userId, current);
 
     const updated = await txRepo.updateSettledTransaction(client, userId, transactionId, {
@@ -141,7 +204,8 @@ export async function updateSettledTransaction(
       updated,
       body.transactionType,
       body.budgetId,
-      body.categoryId
+      body.categoryId,
+      current.category_id
     );
 
     await client.query("COMMIT");

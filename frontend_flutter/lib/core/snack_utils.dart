@@ -2,24 +2,31 @@ import 'package:flutter/material.dart';
 
 /// Shows a brief toast pinned just below the status bar / app bar.
 /// Uses an Overlay so it works from any nested widget context.
-void showTopSnack(BuildContext context, String message) {
+///
+/// [visible] is how long it stays before fading; give longer messages more time.
+void showTopSnack(
+  BuildContext context,
+  String message, {
+  Duration visible = const Duration(milliseconds: 1200),
+}) {
   final overlay = Overlay.of(context, rootOverlay: true);
   late OverlayEntry entry;
 
   entry = OverlayEntry(
-    builder: (_) => _TopToast(message: message),
+    builder: (_) => _TopToast(message: message, visible: visible),
   );
 
   overlay.insert(entry);
 
-  Future.delayed(const Duration(milliseconds: 1800), () {
+  Future.delayed(visible + const Duration(milliseconds: 600), () {
     if (entry.mounted) entry.remove();
   });
 }
 
 class _TopToast extends StatefulWidget {
-  const _TopToast({required this.message});
+  const _TopToast({required this.message, required this.visible});
   final String message;
+  final Duration visible;
 
   @override
   State<_TopToast> createState() => _TopToastState();
@@ -41,7 +48,7 @@ class _TopToastState extends State<_TopToast>
     _ctrl.forward();
 
     // Start fade-out before the entry is removed.
-    Future.delayed(const Duration(milliseconds: 1200), () {
+    Future.delayed(widget.visible, () {
       if (mounted) _ctrl.reverse();
     });
   }

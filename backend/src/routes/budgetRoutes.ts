@@ -36,9 +36,9 @@ budgetRouter.patch(
 );
 
 budgetRouter.get(
-  "/:id/snapshots",
+  "/:id/periods",
   asyncHandler((req, res) =>
-    budgetController.listSnapshots(req as AuthedRequest, res)
+    budgetController.listPeriods(req as AuthedRequest, res)
   )
 );
 
