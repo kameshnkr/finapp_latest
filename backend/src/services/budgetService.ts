@@ -11,7 +11,7 @@ import {
 } from "./budgetPeriodService.js";
 import { startOfDayIso, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
-import { subtractMoney, sumMoney } from "../utils/money.js";
+import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
 export async function listBudgetsWithCategories(
@@ -48,7 +48,9 @@ export async function listBudgetsWithCategories(
     const cats = catsByBudget.get(key) ?? [];
     const period = periods.get(key)!;
     const spent = spentByPeriod.get(period.id.toString()) ?? new Map<string, string>();
-    const spentOf = (c: (typeof cats)[number]) => spent.get(c.id.toString()) ?? "0.00";
+    // Spent never shows below zero, even when more was refunded than spent
+    const spentOf = (c: (typeof cats)[number]) =>
+      atLeastZero(spent.get(c.id.toString()) ?? "0.00");
     const visible = cats.filter((c) => !c.archived_at);
     return {
       id: key,
@@ -59,7 +61,7 @@ export async function listBudgetsWithCategories(
       periodEnd: period.end_date ? startOfDayIso(period.end_date) : null,
       // Everything below is derived at read time
       estimated: sumMoney(visible.map((c) => c.estimated)),
-      spent: sumMoney(spent.values()),
+      spent: atLeastZero(sumMoney(spent.values())),
       fundsAvailable: fundsByBudget.get(key) ?? "0",
       allocationCount: allocationCountByBudget.get(key) ?? 0,
       categoryOrder: b.category_order,

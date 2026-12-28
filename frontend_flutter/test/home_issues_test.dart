@@ -94,11 +94,13 @@ void main() {
     test('a negative budget, with where the money can come from', () {
       final issue = findHomeIssues(
           [_acc('HDFC', '100', {'Food': '-500', 'Fuel': '600'})], 0).single;
-      expect(issue.message, 'Food is -\u2060₹500 in HDFC. Move money from another budget.');
+      expect(issue.message, 'Food has a negative balance of -\u2060₹500 in the HDFC account. Move money from another budget.');
       expect(issue.action, HomeIssueAction.moveFunds);
       expect(issue.budgetId, 'Food');
       expect(_messages([_acc('HDFC', '100', {'Food': '-500'})]),
-          ['Food is -\u2060₹500 in HDFC. Move money from Unallocated.']);
+          ['Food has a negative balance of -\u2060₹500 in the HDFC account. Move money from Unallocated.']);
+      expect(_messages([_acc('Union Account', '100', {'Food': '-500'})]),
+          ['Food has a negative balance of -\u2060₹500 in the Union Account. Move money from Unallocated.']);
     });
 
     test('budgets above the balance', () {
@@ -118,9 +120,9 @@ void main() {
     test('the linked account name is kept apart, even if the budget has the same name', () {
       final text = findHomeIssues(
           [_acc('HDFC', '100', {'HDFC': '-5', 'Fuel': '105'})], 0).single.text;
-      expect(text.before, 'HDFC is -\u2060₹5 in ');
+      expect(text.before, 'HDFC has a negative balance of -\u2060₹5 in the ');
       expect(text.link, 'HDFC');
-      expect(text.after, '. Move money from another budget.');
+      expect(text.after, ' account. Move money from another budget.');
     });
 
     test('largest first', () {
@@ -139,7 +141,7 @@ void main() {
       final issues = findHomeIssues([food], 12);
       expect(issues.map((i) => i.message), [
         '12 drafts pending. Settle them to see your latest balances.',
-        'Food is -\u2060₹5 in A. Settling drafts may fix this.',
+        'Food has a negative balance of -\u2060₹5 in the A account. Settling drafts may fix this.',
       ]);
       expect(issues.map((i) => i.action), [HomeIssueAction.settleDrafts, HomeIssueAction.settleDraftsFirst]);
 

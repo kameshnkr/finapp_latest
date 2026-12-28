@@ -10,8 +10,9 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 
+/// [budgetId] null = the account's unallocated money.
 void showBudgetReallocationSheet(
-    BuildContext context, AccountDto account, String budgetId) {
+    BuildContext context, AccountDto account, String? budgetId) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -41,7 +42,9 @@ class BudgetReallocationSheet extends StatefulWidget {
   });
 
   final AccountDto account;
-  final String targetBudgetId;
+
+  /// null = the account's unallocated money.
+  final String? targetBudgetId;
 
   @override
   State<BudgetReallocationSheet> createState() =>
@@ -62,19 +65,26 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
 
   // ── Derived from widget data ──────────────────────────────────────────────
 
-  AllocationDto get _targetAlloc => widget.account.allocations.firstWhere(
-        (a) => a.budgetId == widget.targetBudgetId,
-        orElse: () => AllocationDto(
-            budgetId: widget.targetBudgetId,
-            budgetName: '',
-            amount: '0'),
-      );
+  bool get _isUnallocatedTarget => widget.targetBudgetId == null;
+
+  String get _targetName =>
+      _isUnallocatedTarget ? 'Unallocated' : _targetAlloc?.budgetName ?? '';
+
+  /// null when the target is the unallocated money.
+  AllocationDto? get _targetAlloc {
+    for (final a in widget.account.allocations) {
+      if (a.budgetId == widget.targetBudgetId) return a;
+    }
+    return null;
+  }
 
   List<AllocationDto> get _sourceAllocs => widget.account.allocations
       .where((a) => a.budgetId != widget.targetBudgetId)
       .toList();
 
-  double get _currentAlloc => double.tryParse(_targetAlloc.amount) ?? 0;
+  double get _currentAlloc => _isUnallocatedTarget
+      ? _currentUnallocated
+      : double.tryParse(_targetAlloc?.amount ?? '') ?? 0;
 
   double get _accountBalance =>
       double.tryParse(widget.account.totalBalance) ?? 0;
@@ -87,7 +97,10 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
     return s;
   }
 
-  double get _currentUnallocated => _accountBalance - _totalAllocated;
+  /// Adding 0.0 turns a rounded -0.0 into 0.0, so it never shows as "-0.00".
+  double get _currentUnallocated =>
+      double.parse((_accountBalance - _totalAllocated).toStringAsFixed(2)) +
+      0.0;
 
   // ── Live calculations ─────────────────────────────────────────────────────
 
@@ -123,15 +136,20 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
   // ── Validation ────────────────────────────────────────────────────────────
 
   String? get _targetError {
-    if (_parsedTarget < 0) return 'Target allocation cannot be negative';
+    if (_parsedTarget < 0) {
+      return _isUnallocatedTarget
+          ? 'Unallocated cannot be negative'
+          : 'Target allocation cannot be negative';
+    }
     return null;
   }
 
   String? get _unallocError {
     if (_unallocDeduct < 0) return 'Cannot be negative';
     // For increase only: can't deduct more than is available in unallocated.
-    if (_isIncrease && _unallocDeduct > _currentUnallocated + 0.005) {
-      return 'Only ₹${compactAmount(_currentUnallocated)} available';
+    final available = max(0.0, _currentUnallocated);
+    if (_isIncrease && _unallocDeduct > available + 0.005) {
+      return 'Only ₹${compactAmount(available)} available';
     }
     return null;
   }
@@ -203,13 +221,14 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
 
   void _onTargetChanged() {
     if (!mounted) return;
-    if (_isIncrease && !_unallocUserEdited) {
+    final autoFill = !_isUnallocatedTarget && !_unallocUserEdited;
+    if (_isIncrease && autoFill) {
       // Auto-fill unallocated with as much as possible from available funds.
-      final autoFill =
+      final amount =
           (_currentUnallocated > 0.005 ? min(_currentUnallocated, _delta) : 0.0)
               .clamp(0.0, _delta);
-      _setUnallocSilently(_ctrlValue(autoFill));
-    } else if (_isDecrease && !_unallocUserEdited) {
+      _setUnallocSilently(_ctrlValue(amount));
+    } else if (_isDecrease && autoFill) {
       // Auto-fill unallocated with all freed funds (user can redistribute).
       _setUnallocSilently(_ctrlValue(_delta.abs()));
     } else if (_isNoChange) {
@@ -288,7 +307,7 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
     try {
       await app.api.reallocateAllocation(
         widget.account.id,
-        targetBudgetId: _targetAlloc.budgetId,
+        targetBudgetId: widget.targetBudgetId,
         targetNewAmount: _parsedTarget.toStringAsFixed(2),
         unallocatedDeductAmount: _unallocDeduct.toStringAsFixed(2),
         sources: sources,
@@ -318,6 +337,10 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
 
   String get _ctaLabel {
     if (_isNoChange) return 'No Change';
+    if (_isUnallocatedTarget) {
+      final amount = '₹${compactAmount(_delta.abs())}';
+      return _isIncrease ? 'Free $amount → Unallocated' : 'Allocate $amount';
+    }
     if (_isIncrease) return 'Allocate ₹${compactAmount(_delta)}';
     // Decrease: describe where freed funds go.
     final toUnalloc = _unallocDeduct;
@@ -377,7 +400,7 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
                             style: theme.textTheme.titleLarge
                                 ?.copyWith(fontWeight: FontWeight.w600)),
                         const SizedBox(height: 2),
-                        Text(_targetAlloc.budgetName,
+                        Text(_targetName,
                             style: theme.textTheme.bodyMedium
                                 ?.copyWith(color: cs.primary)),
                       ],
@@ -481,18 +504,19 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
                             padding:
                                 const EdgeInsets.fromLTRB(20, 8, 20, 8),
                             children: [
-                              _buildSourceRow(
-                                theme: theme,
-                                cs: cs,
-                                isIncrease: _isIncrease,
-                                name: 'Unallocated',
-                                icon: Icons.account_balance_wallet_outlined,
-                                available: _currentUnallocated,
-                                ctrl: _unallocDeductCtrl,
-                                error: _unallocError,
-                                disabled: _isIncrease &&
-                                    _currentUnallocated <= 0,
-                              ),
+                              if (!_isUnallocatedTarget)
+                                _buildSourceRow(
+                                  theme: theme,
+                                  cs: cs,
+                                  isIncrease: _isIncrease,
+                                  name: 'Unallocated',
+                                  icon: Icons.account_balance_wallet_outlined,
+                                  available: _currentUnallocated,
+                                  ctrl: _unallocDeductCtrl,
+                                  error: _unallocError,
+                                  disabled: _isIncrease &&
+                                      _currentUnallocated <= 0,
+                                ),
                               ..._sourceAllocs.map((a) {
                                 final rawAlloc =
                                     double.tryParse(a.amount) ?? 0;
@@ -671,7 +695,7 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
     final subLabel = !_isNoChange &&
             _isIncrease &&
             _currentAlloc < -0.005
-        ? 'covers ₹${compactAmount(_currentAlloc.abs())} deficit  +  ₹${compactAmount(_parsedTarget)} new allocation'
+        ? 'covers ₹${compactAmount(_currentAlloc.abs())} deficit  +  ₹${compactAmount(_parsedTarget)} ${_isUnallocatedTarget ? 'unallocated' : 'new allocation'}'
         : null;
 
     return Container(
@@ -696,7 +720,7 @@ class _BudgetReallocationSheetState extends State<BudgetReallocationSheet> {
                           ?.copyWith(color: cs.onSurfaceVariant)),
                   const SizedBox(height: 2),
                   Text(
-                    '₹ ${_targetAlloc.amount}',
+                    '₹ ${_currentAlloc.toStringAsFixed(2)}',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: _currentAlloc < 0

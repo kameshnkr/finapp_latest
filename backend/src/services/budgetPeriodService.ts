@@ -14,7 +14,7 @@ import {
   type CalendarDate,
 } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
-import { subtractMoney, sumMoney } from "../utils/money.js";
+import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 
 /**
  * A budget's periods sit back to back, with exactly one active period at the
@@ -264,7 +264,8 @@ export async function listPreviousPeriods(
       /** Last day of the period, inclusive. */
       endDate: addDays(p.end_date!, -1),
       estimated: sumMoney(estimated.values()),
-      spent: sumMoney(spent.values()),
+      // Never below zero, even when more was refunded than spent
+      spent: atLeastZero(sumMoney(spent.values())),
       fundsAvailable: p.closing_funds,
       // Categories planned for the period, plus any that only had spending in it
       // (deleted during it, or created after it).
@@ -272,7 +273,7 @@ export async function listPreviousPeriods(
         .filter((c) => estimated.has(c.id.toString()) || spent.has(c.id.toString()))
         .map((c) => {
           const est = estimated.get(c.id.toString()) ?? "0.00";
-          const sp = spent.get(c.id.toString()) ?? "0.00";
+          const sp = atLeastZero(spent.get(c.id.toString()) ?? "0.00");
           return {
             id: c.id.toString(),
             name: c.name,

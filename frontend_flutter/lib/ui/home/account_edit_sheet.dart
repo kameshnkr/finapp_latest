@@ -283,29 +283,10 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                               ),
                               SizedBox(
                                 width: 80,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Container(
-                                    margin: const EdgeInsets.only(left: 4),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: isOver
-                                          ? cs.errorContainer.withAlpha(80)
-                                          : cs.primaryContainer.withAlpha(80),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      isOver ? 'over-spent' : 'free',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                        color:
-                                            isOver ? cs.error : cs.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                                // Without budgets there is nowhere to move it.
+                                child: account.allocations.isEmpty
+                                    ? null
+                                    : _adjustButton(account, null),
                               ),
                             ],
                           ),
@@ -347,21 +328,8 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                                     ),
                                     SizedBox(
                                       width: 80,
-                                      child: TextButton.icon(
-                                        onPressed: () =>
-                                            showBudgetReallocationSheet(
-                                                context, account, a.budgetId),
-                                        icon: const Icon(Icons.tune, size: 13),
-                                        label: const Text('Adjust'),
-                                        style: TextButton.styleFrom(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
-                                          textStyle: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                  fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
+                                      child: _adjustButton(
+                                          account, a.budgetId),
                                     ),
                                   ],
                                 ),
@@ -413,6 +381,23 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
           ],
         );
       },
+    );
+  }
+
+  /// [budgetId] null = the unallocated money.
+  Widget _adjustButton(AccountDto account, String? budgetId) {
+    return TextButton.icon(
+      onPressed: () => showBudgetReallocationSheet(context, account, budgetId),
+      icon: const Icon(Icons.tune, size: 13),
+      label: const Text('Adjust'),
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        textStyle: Theme.of(context)
+            .textTheme
+            .labelSmall
+            ?.copyWith(fontWeight: FontWeight.w600),
+      ),
     );
   }
 }

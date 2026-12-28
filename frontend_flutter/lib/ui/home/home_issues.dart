@@ -135,9 +135,13 @@ List<_Negative> _negativesOf(AccountDto account) {
         (
           paise: -_paise(a.amount),
           problem: (
-            before: '${a.budgetName} is ${_rupees(_paise(a.amount))} in ',
+            before: '${a.budgetName} has a negative balance of '
+                '${_rupees(_paise(a.amount))} in the ',
             link: account.name,
-            after: '.',
+            // Not "the Union Account account"
+            after: account.name.trim().toLowerCase().endsWith('account')
+                ? '.'
+                : ' account.',
           ),
           fix: unallocated + _paise(a.amount) >= 0
               ? 'Move money from Unallocated.'
