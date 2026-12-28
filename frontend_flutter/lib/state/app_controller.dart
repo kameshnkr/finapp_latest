@@ -299,8 +299,8 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Clears every filter, reloading only if one was set. Called on entry to
-  /// Drafts / Settled so every visit starts fresh.
+  /// Clears every filter, reloading only if one was set. Called when the
+  /// Transactions screen or one of its tabs is opened, so each starts fresh.
   Future<void> resetFilters() async {
     if (!hasFilters) return;
     try {

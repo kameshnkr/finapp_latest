@@ -35,28 +35,44 @@ class _TransactionsScreenState extends State<TransactionsScreen>
   late TabController _tabCtrl;
   late final AppController _app;
   late FilterSelection? _settledFilters = widget.settledFilters;
+  late int _tab;
 
   @override
   void initState() {
     super.initState();
-    if (_settledFilters != null) {
+    _app = context.read<AppController>();
+    if (_settledFilters == null) {
+      _resetFilters();
+    } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _settledFilters = null);
       });
     }
-    _app = context.read<AppController>();
     _tabCtrl = TabController(
       length: 3,
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 2),
-    );
+    )..addListener(_onTabChanged);
+    _tab = _tabCtrl.index;
   }
+
+  /// Every tab starts without filters. Done here and not when a page is
+  /// created: a slight sideways drag already creates the page next to the
+  /// current one, without leaving the current one.
+  void _onTabChanged() {
+    if (_tabCtrl.index == _tab) return;
+    _tab = _tabCtrl.index;
+    _resetFilters();
+  }
+
+  /// Deferred: listeners can't be notified while widgets are built or disposed.
+  void _resetFilters() => Future.microtask(_app.resetFilters);
 
   @override
   void dispose() {
     // The draft count on the home screen comes from the same list, so it must
-    // not stay filtered. Deferred: listeners can't be notified during dispose.
-    Future.microtask(_app.resetFilters);
+    // not stay filtered.
+    _resetFilters();
     _tabCtrl.dispose();
     super.dispose();
   }

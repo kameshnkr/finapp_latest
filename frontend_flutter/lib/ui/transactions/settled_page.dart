@@ -79,14 +79,11 @@ class _SettledPageState extends State<SettledPage> {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
     final filters = widget.initialFilters;
+    if (filters == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      final app = context.read<AppController>();
-      if (filters == null) {
-        app.resetFilters();
-        return;
-      }
-      await applyFilterSelection(context, app, filters);
+      await applyFilterSelection(
+          context, context.read<AppController>(), filters);
       if (mounted) setState(() => _opening = false);
     });
   }

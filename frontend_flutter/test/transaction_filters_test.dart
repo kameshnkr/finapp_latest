@@ -272,6 +272,57 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    for (final (tab, name, towardsNext) in [(2, 'settled', false), (1, 'drafts', true), (1, 'drafts', false)]) {
+      testWidgets('$name: a small sideways drag ${towardsNext ? 'left' : 'right'} keeps the filters', (tester) async {
+        phone(tester);
+        tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final s = await open(tester, TransactionsScreen(initialTab: tab));
+        await s.app.applyFilters(filter: const TransactionFilter(accountIds: {'1'}));
+        await tester.pumpAndSettle();
+        final requests = s.settledQueries.length;
+
+        // Mostly downwards, from the empty space around a short list
+        final finger = await tester.startGesture(const Offset(180, 400));
+        for (var i = 0; i < 10; i++) {
+          await finger.moveBy(Offset(towardsNext ? -6 : 6, 12));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pump(const Duration(milliseconds: 300));
+        await finger.up();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(tab == 2 ? SettledPage : DraftsPage), findsOneWidget, reason: 'still on the same tab');
+        expect(s.app.filter.accountIds, {'1'});
+        expect(s.settledQueries.length, requests, reason: 'nothing to reload');
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('switching tabs still clears the filters, by tap or swipe', (tester) async {
+      phone(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final s = await open(tester, const TransactionsScreen(initialTab: 2));
+      Future<void> filter() async {
+        await s.app.applyFilters(filter: const TransactionFilter(accountIds: {'1'}));
+        await tester.pumpAndSettle();
+      }
+
+      await filter();
+      await tap(tester, find.text('Drafts'));
+      expect(s.app.hasFilters, isFalse);
+      expect(s.draftQueries.last.containsKey('accountIds'), isFalse);
+
+      await filter();
+      await tester.fling(find.byType(TabBarView), const Offset(-300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettledPage), findsOneWidget);
+      expect(find.byType(DraftsPage), findsNothing);
+      expect(s.app.hasFilters, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a From date after the To date cannot be applied', (tester) async {
       phone(tester);
       await tester.pumpWidget(MaterialApp(

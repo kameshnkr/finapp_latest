@@ -174,9 +174,6 @@ class _DraftsPageState extends State<DraftsPage> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<AppController>().resetFilters();
-    });
   }
 
   @override
