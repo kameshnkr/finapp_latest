@@ -56,6 +56,13 @@ class FinappApi {
     return TransactionPageDto.fromJson(j);
   }
 
+  Future<DraftSummaryDto> fetchDraftSummary() async {
+    final j =
+        await _client.getJson('/api/transactions/drafts/summary')
+            as Map<String, dynamic>;
+    return DraftSummaryDto.fromJson(j);
+  }
+
   /// [budgetId] can be [TransactionFilter.unallocated]. [categoryIds] matches any of them.
   Future<TransactionPageDto> fetchSettled({
     required String from,
@@ -245,9 +252,10 @@ class FinappApi {
   /// [unallocatedDeductAmount] is how much to pull from the implicit unallocated
   /// pool (empty string or "0" for decrease flows).
   /// [sources] contains the other budget allocations to reduce.
+  /// [targetBudgetId] null = the account's unallocated money.
   Future<void> reallocateAllocation(
     String accountId, {
-    required String targetBudgetId,
+    required String? targetBudgetId,
     required String targetNewAmount,
     required String unallocatedDeductAmount,
     required List<Map<String, String>> sources,

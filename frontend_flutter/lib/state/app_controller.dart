@@ -59,6 +59,9 @@ class AppController extends ChangeNotifier {
   TxPageState draftsPage = const TxPageState();
   TxPageState settledPage = const TxPageState();
 
+  /// null until loaded, or if it couldn't be loaded.
+  DraftSummaryDto? draftSummary;
+
   static const _defaultRangeLength = Duration(days: 365);
 
   /// Active date range (UTC), shared by Drafts and Settled.
@@ -98,6 +101,9 @@ class AppController extends ChangeNotifier {
   /// Convenience accessors used by existing page widgets.
   List<TransactionDto> get drafts => draftsPage.items;
   List<TransactionDto> get settled => settledPage.items;
+
+  /// All pending drafts. Unlike [drafts], not limited by filters, dates or paging.
+  int get draftCount => draftSummary?.count ?? drafts.length;
 
   /// Public read-access to the active date range (UTC).
   DateTime get rangeFrom => _rangeFrom;
@@ -149,6 +155,7 @@ class AppController extends ChangeNotifier {
     budgets = [];
     draftsPage = const TxPageState();
     settledPage = const TxPageState();
+    draftSummary = null;
     _setDefaultFilters();
     _reloadSeq++;
     notifyListeners();
@@ -166,12 +173,14 @@ class AppController extends ChangeNotifier {
         _api.fetchBudgets(),
         _fetchDraftsPage(),
         _fetchSettledPage(),
+        _fetchDraftSummary(),
       ]);
       accounts = results[0] as List<AccountDto>;
       budgets = results[1] as List<BudgetDto>;
       if (seq == _reloadSeq) {
         draftsPage = results[2] as TxPageState;
         settledPage = results[3] as TxPageState;
+        draftSummary = results[4] as DraftSummaryDto?;
       }
     } finally {
       _finishReload(seq);
@@ -191,10 +200,38 @@ class AppController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      final page = await _fetchDraftsPage();
-      if (seq == _reloadSeq) draftsPage = page;
+      final results =
+          await Future.wait([_fetchDraftsPage(), _fetchDraftSummary()]);
+      if (seq == _reloadSeq) {
+        draftsPage = results[0] as TxPageState;
+        draftSummary = results[1] as DraftSummaryDto?;
+      }
     } finally {
       _finishReload(seq);
+    }
+  }
+
+  /// Checks for drafts added or settled elsewhere, such as a statement that
+  /// finished processing after its page was closed. Reloads only if there are any.
+  Future<void> checkForNewDrafts() async {
+    if (loading) return;
+    final seq = _reloadSeq;
+    final summary = await _fetchDraftSummary();
+    if (summary == null || loading || seq != _reloadSeq) return;
+    if (summary.count == draftSummary?.count) return;
+    try {
+      await refreshAll();
+    } catch (_) {
+      // What was loaded before stays visible.
+    }
+  }
+
+  /// Never fails: the lists must still load without it.
+  Future<DraftSummaryDto?> _fetchDraftSummary() async {
+    try {
+      return await _api.fetchDraftSummary();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -234,13 +271,15 @@ class AppController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      final pages = await Future.wait([
+      final results = await Future.wait([
         _fetchDraftsPage(),
         _fetchSettledPage(),
+        _fetchDraftSummary(),
       ]);
       if (seq == _reloadSeq) {
-        draftsPage = pages[0];
-        settledPage = pages[1];
+        draftsPage = results[0] as TxPageState;
+        settledPage = results[1] as TxPageState;
+        draftSummary = results[2] as DraftSummaryDto?;
       }
     } finally {
       _finishReload(seq);
@@ -299,8 +338,8 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Clears every filter, reloading only if one was set. Called on entry to
-  /// Drafts / Settled so every visit starts fresh.
+  /// Clears every filter, reloading only if one was set. Called when the
+  /// Transactions screen or one of its tabs is opened, so each starts fresh.
   Future<void> resetFilters() async {
     if (!hasFilters) return;
     try {

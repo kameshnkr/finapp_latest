@@ -100,6 +100,13 @@ export async function listDrafts(
   res.json(result);
 }
 
+export async function draftSummary(
+  req: AuthedRequest,
+  res: Response
+): Promise<void> {
+  res.json(await txQuery.getDraftSummary(req.userId));
+}
+
 export async function listSettled(
   req: AuthedRequest,
   res: Response

@@ -129,6 +129,25 @@ export async function listTransactionsPaged(
   return { rows: rows.slice(0, limit), hasMore };
 }
 
+export type DraftSummary = {
+  count: number;
+  oldestDate: string | null; // YYYY-MM-DD
+  latestDate: string | null; // YYYY-MM-DD
+};
+
+/** Every draft that can show up in the drafts list, whatever its date. */
+export async function getDraftSummary(db: Db, userId: bigint): Promise<DraftSummary> {
+  const r = await db.query<DraftSummary>(
+    `SELECT COUNT(*)::int AS count,
+            MIN(transaction_date) AS "oldestDate",
+            MAX(transaction_date) AS "latestDate"
+     FROM transactions
+     WHERE user_id = $1 AND status = 'draft' AND transaction_date IS NOT NULL`,
+    [userId]
+  );
+  return r.rows[0]!;
+}
+
 export async function listTransactions(
   pool: Db,
   userId: bigint,

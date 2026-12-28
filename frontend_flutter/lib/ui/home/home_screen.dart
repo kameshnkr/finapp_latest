@@ -2,13 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
+import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../investments/investments_section.dart';
 import '../transactions/transaction_flow_screens.dart';
+import '../widgets/date_filter_bar.dart';
 import '../widgets/coming_soon_placeholder.dart';
 import '../widgets/profile_view.dart';
 import 'budget_tab.dart';
+import 'account_edit_sheet.dart';
 import 'accounts_tab.dart';
+import 'budget_reallocation_sheet.dart';
+import 'home_issues.dart';
+import 'home_issues_bar.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // HomeScreen — shell: owns ONLY the Banking/Investments global toggle and
@@ -193,21 +199,42 @@ class _BankingSectionRoot extends StatefulWidget {
 }
 
 class _BankingSectionRootState extends State<_BankingSectionRoot>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   /// 0 = Home  1 = Reports  2 = Profile
   int _navIndex = 0;
 
   late final TabController _homeSubTab; // Budgets / Accounts
+  int _subTab = 0;
+
+  /// Set to an account id to make the Accounts tab scroll to its card.
+  final _accountToShow = ValueNotifier<String?>(null);
 
   @override
   void initState() {
     super.initState();
-    _homeSubTab = TabController(length: 2, vsync: this);
+    _homeSubTab = TabController(length: 2, vsync: this)
+      ..addListener(_onSubTabChanged);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _onSubTabChanged() {
+    if (_homeSubTab.index == _subTab) return;
+    _subTab = _homeSubTab.index;
+    context.read<AppController>().checkForNewDrafts();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      context.read<AppController>().checkForNewDrafts();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _homeSubTab.dispose();
+    _accountToShow.dispose();
     super.dispose();
   }
 
@@ -221,11 +248,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
       case 0: // Home
         if (_navIndex != 0) setState(() => _navIndex = 0);
       case 1: // Transactions → opens on Drafts tab
-        Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const TransactionsScreen(initialTab: 1),
-          ),
-        );
+        _openDrafts();
       case 2: // + → opens on Add Draft tab
         Navigator.of(context).push<void>(
           MaterialPageRoute<void>(
@@ -239,12 +262,41 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     }
   }
 
+  void _openDrafts() {
+    final filters =
+        filtersToShowAllDrafts(context.read<AppController>().draftSummary);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TransactionsScreen(initialTab: 1, draftFilters: filters),
+      ),
+    );
+  }
+
+  void _showAccount(String id) {
+    _accountToShow.value = id;
+    _homeSubTab.animateTo(1);
+  }
+
+  void _onIssueAction(HomeIssue issue) {
+    switch (issue.action) {
+      case HomeIssueAction.settleDrafts:
+      case HomeIssueAction.settleDraftsFirst:
+        _openDrafts();
+      case HomeIssueAction.moveFunds:
+        showBudgetReallocationSheet(context, issue.account!, issue.budgetId!);
+      case HomeIssueAction.fixBudgets:
+      case HomeIssueAction.checkAccount:
+        showEditAccountSheet(context, issue.account!.id);
+    }
+  }
+
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
-    final draftCount = app.drafts.length;
+    final draftCount = app.draftCount;
+    final issues = findHomeIssues(app.accounts, draftCount);
 
     return Scaffold(
       appBar: _buildAppBar(),
@@ -252,9 +304,24 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
         index: _navIndex,
         children: [
           // ── 0: Home (Budgets / Accounts) ────────────────────────────
-          TabBarView(
-            controller: _homeSubTab,
-            children: const [BudgetTab(), AccountsTab()],
+          Column(
+            children: [
+              Expanded(
+                child: TabBarView(
+                  controller: _homeSubTab,
+                  children: [
+                    const BudgetTab(),
+                    AccountsTab(accountToShow: _accountToShow),
+                  ],
+                ),
+              ),
+              if (issues.isNotEmpty)
+                HomeIssuesBar(
+                  issues: issues,
+                  onAction: _onIssueAction,
+                  onAccountTap: _showAccount,
+                ),
+            ],
           ),
           // ── 1: Reports ────────────────────────────────────────────────
           const ComingSoonPlaceholder(
@@ -314,6 +381,25 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     const titles = ['', 'Reports', 'Profile'];
     return AppBar(title: Text(titles[_navIndex]));
   }
+}
+
+/// Drafts normally opens on the last 12 months. Returns wider dates when some
+/// draft falls outside them, so every counted draft can be found in the list.
+@visibleForTesting
+FilterSelection? filtersToShowAllDrafts(DraftSummaryDto? summary) {
+  final oldest = DateTime.tryParse(summary?.oldestDate ?? '');
+  final latest = DateTime.tryParse(summary?.latestDate ?? '');
+  if (oldest == null || latest == null) return null;
+  final today = DateUtils.dateOnly(DateTime.now());
+  final defaultStart = DateTime(today.year, today.month, today.day - 365);
+  if (!oldest.isBefore(defaultStart) && !latest.isAfter(today)) return null;
+  return (
+    range: DateTimeRange(
+      start: oldest.isBefore(defaultStart) ? oldest : defaultStart,
+      end: latest.isAfter(today) ? latest : today,
+    ),
+    filter: const TransactionFilter(),
+  );
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

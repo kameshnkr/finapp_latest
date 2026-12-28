@@ -17,7 +17,11 @@ const updateSchema = z.object({
 });
 
 const reallocateSchema = z.object({
-  targetBudgetId: z.string().transform((s) => BigInt(s)),
+  /** null = the account's unallocated money */
+  targetBudgetId: z
+    .string()
+    .transform((s) => BigInt(s))
+    .nullable(),
   // Frontend enforces >= 0; backend trusts the math, not sign
   targetNewAmount: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
   // How much to pull from the implicit unallocated pool (>= 0)

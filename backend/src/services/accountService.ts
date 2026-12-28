@@ -42,7 +42,8 @@ export async function reallocateAllocation(
   userId: bigint,
   accountId: bigint,
   body: {
-    targetBudgetId: bigint;
+    /** null = the unallocated money. It isn't stored: it changes when the budgets do. */
+    targetBudgetId: bigint | null;
     targetNewAmount: string;
     unallocatedDeductAmount: string;
     sources: { budgetId: bigint; deductAmount: string }[];
@@ -57,13 +58,22 @@ export async function reallocateAllocation(
     if (!acc) throw new HttpError(404, "Account not found");
     if (acc.version !== body.version) throw new HttpError(409, "Version conflict");
 
-    const targetBudget = await budgetRepo.getBudgetForUser(client, userId, body.targetBudgetId);
-    if (!targetBudget) throw new HttpError(404, "Target budget not found");
+    if (body.targetBudgetId !== null) {
+      const targetBudget = await budgetRepo.getBudgetForUser(client, userId, body.targetBudgetId);
+      if (!targetBudget) throw new HttpError(404, "Target budget not found");
+    }
 
     const allAllocs = await allocationRepo.listAllocationsForAccounts(client, [accountId]);
     const allocMap = new Map(allAllocs.map((a) => [a.budget_id.toString(), a.amount]));
 
-    const currentTargetAlloc = parseFloat(allocMap.get(body.targetBudgetId.toString()) ?? "0");
+    const totalBalance = parseFloat(acc.total_balance);
+    const totalAllocated = [...allocMap.values()].reduce((s, v) => s + parseFloat(v), 0);
+    const currentUnallocated = parseFloat((totalBalance - totalAllocated).toFixed(2));
+
+    const currentTargetAlloc =
+      body.targetBudgetId === null
+        ? currentUnallocated
+        : parseFloat(allocMap.get(body.targetBudgetId.toString()) ?? "0");
     const targetNewAmount = parseFloat(body.targetNewAmount);
     const delta = parseFloat((targetNewAmount - currentTargetAlloc).toFixed(2));
 
@@ -73,11 +83,10 @@ export async function reallocateAllocation(
       return;
     }
 
-    const totalBalance = parseFloat(acc.total_balance);
-    const totalAllocated = [...allocMap.values()].reduce((s, v) => s + parseFloat(v), 0);
-    const currentUnallocated = parseFloat((totalBalance - totalAllocated).toFixed(2));
-
     const unallocDeduct = parseFloat(body.unallocatedDeductAmount);
+    if (body.targetBudgetId === null && unallocDeduct !== 0) {
+      throw new HttpError(400, "Unallocated cannot be both the target and a source");
+    }
     const sourcesTotal = body.sources.reduce((s, src) => s + parseFloat(src.deductAmount), 0);
 
     if (delta > 0.005) {
@@ -92,14 +101,14 @@ export async function reallocateAllocation(
       if (unallocDeduct < 0) {
         throw new HttpError(400, "Unallocated deduction cannot be negative");
       }
-      if (unallocDeduct > currentUnallocated + 0.015) {
+      if (unallocDeduct > Math.max(0, currentUnallocated) + 0.015) {
         throw new HttpError(
           400,
           `Cannot deduct ${unallocDeduct.toFixed(2)} from unallocated; only ${currentUnallocated.toFixed(2)} available`
         );
       }
       for (const src of body.sources) {
-        if (src.budgetId.toString() === body.targetBudgetId.toString()) {
+        if (src.budgetId === body.targetBudgetId) {
           throw new HttpError(400, "Source cannot be the target budget");
         }
         const srcBudget = await budgetRepo.getBudgetForUser(client, userId, src.budgetId);
@@ -130,7 +139,7 @@ export async function reallocateAllocation(
         throw new HttpError(400, "Unallocated amount cannot be negative");
       }
       for (const dst of body.sources) {
-        if (dst.budgetId.toString() === body.targetBudgetId.toString()) {
+        if (dst.budgetId === body.targetBudgetId) {
           throw new HttpError(400, "Destination cannot be the target budget");
         }
         const dstBudget = await budgetRepo.getBudgetForUser(client, userId, dst.budgetId);
@@ -143,12 +152,14 @@ export async function reallocateAllocation(
     }
 
     // ── Apply target allocation change ───────────────────────────────────
-    await allocationRepo.upsertAllocation(
-      client,
-      accountId,
-      body.targetBudgetId,
-      parseFloat(body.targetNewAmount).toFixed(2)
-    );
+    if (body.targetBudgetId !== null) {
+      await allocationRepo.upsertAllocation(
+        client,
+        accountId,
+        body.targetBudgetId,
+        parseFloat(body.targetNewAmount).toFixed(2)
+      );
+    }
 
     // ── Apply source deductions (increase) / destination additions (decrease) ─
     for (const src of body.sources) {

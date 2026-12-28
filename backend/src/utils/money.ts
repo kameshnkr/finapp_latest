@@ -9,3 +9,8 @@ export function sumMoney(amounts: Iterable<string>): string {
 export function subtractMoney(a: string, b: string): string {
   return ((Math.round(Number(a) * 100) - Math.round(Number(b) * 100)) / 100).toFixed(2);
 }
+
+/** The amount, or "0.00" when it is below zero. */
+export function atLeastZero(amount: string): string {
+  return Number(amount) < 0 ? "0.00" : amount;
+}

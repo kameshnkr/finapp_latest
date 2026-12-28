@@ -374,6 +374,22 @@ async function main(): Promise<void> {
     () => edit(moneyIn, "2026-03-20", { transactionType: "expense" }), 400);
   await edit(moneyIn, "2026-03-20", { transactionType: "transfer" });
   check("12g. transfer fits both, and the balance is right", await moved(), 10);
+
+  // ───────────────────────────────────────────────────────────────────────
+  console.log("\n13. Refunds above the expenses");
+  const back = await newBudget("Refunded", onDay(1), "5000");
+  const shown = (b: { spent: string; categories: { spent: string; remaining: string }[] }) =>
+    [b.spent, ...b.categories.map((c) => [c.spent, c.remaining])];
+  await settle("5000", "2026-03-10", "2026-03-20", back, back.food);
+  await settle("6000", "2026-03-11", "2026-03-20", back, back.food, "expense_refund");
+  const refunded = await view(back, "2026-03-20");
+  check("13a. spent is 0, nothing of the estimate is used", shown(refunded),
+    ["0.00", ["0.00", "1000.00"], ["0.00", "2000.00"]]);
+  check("13b. the money still reaches the funds", refunded.fundsAvailable, "6000.00");
+  await settle("1500", "2026-03-12", "2026-03-20", back, back.rent);
+  const partly = ["500.00", ["0.00", "1000.00"], ["1500.00", "500.00"]];
+  check("13c. the budget total still subtracts every refund", shown(await view(back, "2026-03-20")), partly);
+  check("13d. previous periods show the same", shown((await previous(back, "2026-04-02"))[0]!), partly);
 }
 
 async function cleanup(): Promise<void> {
