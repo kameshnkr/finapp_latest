@@ -10,9 +10,27 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 
+void showBudgetReallocationSheet(
+    BuildContext context, AccountDto account, String budgetId) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => AnimatedPadding(
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
+      padding: MediaQuery.viewInsetsOf(ctx),
+      child: BudgetReallocationSheet(
+        account: account,
+        targetBudgetId: budgetId,
+      ),
+    ),
+  );
+}
+
 /// Guided reallocation sheet.
 ///
-/// Opened from the Edit Account sheet when the user taps "Modify" on a budget.
+/// Opened from the Edit Account sheet and from the issues bar on the home screen.
 /// Shows the target budget, a target-amount input, and — for an increase — a
 /// distribution table to pull funds from other budgets / unallocated.
 class BudgetReallocationSheet extends StatefulWidget {

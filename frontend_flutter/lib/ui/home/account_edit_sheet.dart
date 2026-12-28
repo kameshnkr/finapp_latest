@@ -348,8 +348,9 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                                     SizedBox(
                                       width: 80,
                                       child: TextButton.icon(
-                                        onPressed: () => _openReallocation(
-                                            context, account, a),
+                                        onPressed: () =>
+                                            showBudgetReallocationSheet(
+                                                context, account, a.budgetId),
                                         icon: const Icon(Icons.tune, size: 13),
                                         label: const Text('Adjust'),
                                         style: TextButton.styleFrom(
@@ -412,24 +413,6 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
           ],
         );
       },
-    );
-  }
-
-  void _openReallocation(
-      BuildContext context, AccountDto account, AllocationDto allocation) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => AnimatedPadding(
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
-        padding: MediaQuery.viewInsetsOf(ctx),
-        child: BudgetReallocationSheet(
-          account: account,
-          targetBudgetId: allocation.budgetId,
-        ),
-      ),
     );
   }
 }

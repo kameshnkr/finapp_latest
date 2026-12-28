@@ -17,6 +17,7 @@ class TransactionsScreen extends StatefulWidget {
     super.key,
     this.initialTab = 1,
     this.settledFilters,
+    this.draftFilters,
   });
 
   /// 0 = Add Draft   1 = Drafts   2 = Settled
@@ -25,6 +26,9 @@ class TransactionsScreen extends StatefulWidget {
   /// Filters the Settled tab opens with. Only for [initialTab] 2, and only the
   /// first time: coming back from another tab starts fresh, as always.
   final FilterSelection? settledFilters;
+
+  /// The same for the Drafts tab. Only for [initialTab] 1.
+  final FilterSelection? draftFilters;
 
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -41,7 +45,12 @@ class _TransactionsScreenState extends State<TransactionsScreen>
   void initState() {
     super.initState();
     _app = context.read<AppController>();
-    if (_settledFilters == null) {
+    final draftFilters = widget.draftFilters;
+    if (draftFilters != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) applyFilterSelection(context, _app, draftFilters);
+      });
+    } else if (_settledFilters == null) {
       _resetFilters();
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -70,8 +79,8 @@ class _TransactionsScreenState extends State<TransactionsScreen>
 
   @override
   void dispose() {
-    // The draft count on the home screen comes from the same list, so it must
-    // not stay filtered.
+    // The home screen can fall back to counting this list, so it must not stay
+    // filtered.
     _resetFilters();
     _tabCtrl.dispose();
     super.dispose();

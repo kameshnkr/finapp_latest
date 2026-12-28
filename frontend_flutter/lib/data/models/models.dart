@@ -332,6 +332,21 @@ class PeriodCategoryDto {
       );
 }
 
+/// Every pending draft, whatever its date. Dates are YYYY-MM-DD, null without drafts.
+class DraftSummaryDto {
+  DraftSummaryDto({required this.count, this.oldestDate, this.latestDate});
+
+  final int count;
+  final String? oldestDate;
+  final String? latestDate;
+
+  factory DraftSummaryDto.fromJson(Map<String, dynamic> j) => DraftSummaryDto(
+    count: j['count'] as int,
+    oldestDate: j['oldestDate'] as String?,
+    latestDate: j['latestDate'] as String?,
+  );
+}
+
 /// How many just-settled transactions landed in one period.
 class SettledPeriodDto {
   SettledPeriodDto({

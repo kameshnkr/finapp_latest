@@ -15,6 +15,13 @@ transactionRouter.get(
 );
 
 transactionRouter.get(
+  "/drafts/summary",
+  asyncHandler((req, res) =>
+    transactionController.draftSummary(req as AuthedRequest, res)
+  )
+);
+
+transactionRouter.get(
   "/settled",
   asyncHandler((req, res) =>
     transactionController.listSettled(req as AuthedRequest, res)

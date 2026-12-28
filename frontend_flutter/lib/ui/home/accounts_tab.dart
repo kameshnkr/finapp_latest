@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,8 +10,56 @@ import '../../utils/amount_formatter.dart';
 import 'account_edit_sheet.dart';
 import 'budget_editor_sheet.dart';
 
-class AccountsTab extends StatelessWidget {
-  const AccountsTab({super.key});
+class AccountsTab extends StatefulWidget {
+  const AccountsTab({super.key, required this.accountToShow});
+
+  /// An account id set here is scrolled to and highlighted, then cleared.
+  final ValueNotifier<String?> accountToShow;
+
+  @override
+  State<AccountsTab> createState() => _AccountsTabState();
+}
+
+class _AccountsTabState extends State<AccountsTab> {
+  final _cardKeys = <String, GlobalKey>{};
+  String? _highlightedId;
+  Timer? _highlightTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.accountToShow.addListener(_showAccount);
+    // Usually set just before this tab is opened.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showAccount());
+  }
+
+  @override
+  void dispose() {
+    widget.accountToShow.removeListener(_showAccount);
+    _highlightTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showAccount() {
+    if (!mounted) return;
+    final id = widget.accountToShow.value;
+    final card = _cardKeys[id]?.currentContext;
+    if (id == null || card == null) return;
+    widget.accountToShow.value = null;
+
+    // Not Scrollable.ensureVisible: that would also move the tabs around it.
+    Scrollable.of(card).position.ensureVisible(
+          card.findRenderObject()!,
+          alignment: 0.05,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeInOut,
+        );
+    setState(() => _highlightedId = id);
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _highlightedId = null);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,11 +93,21 @@ class AccountsTab extends StatelessWidget {
                       : const Text('No accounts yet.',
                           style: TextStyle(color: Colors.grey)),
                 )
-              : ListView.builder(
+              // Not a ListView: a card has to exist to be scrolled to.
+              : SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: AppInsets.screen,
-                  itemCount: accounts.length,
-                  itemBuilder: (context, i) =>
-                      _AccountCard(account: accounts[i]),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final a in accounts)
+                        _AccountCard(
+                          key: _cardKeys.putIfAbsent(a.id, GlobalKey.new),
+                          account: a,
+                          highlighted: a.id == _highlightedId,
+                        ),
+                    ],
+                  ),
                 ),
         ),
       ],
@@ -56,9 +116,14 @@ class AccountsTab extends StatelessWidget {
 }
 
 class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.account});
+  const _AccountCard({
+    super.key,
+    required this.account,
+    required this.highlighted,
+  });
 
   final AccountDto account;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +142,12 @@ class _AccountCard extends StatelessWidget {
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.md),
+        side: highlighted
+            ? BorderSide(color: cs.primary, width: 2)
+            : const BorderSide(color: AppColors.cardBorder),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
         child: Column(

@@ -85,6 +85,10 @@ export async function listForUserPaged(
   };
 }
 
+export async function getDraftSummary(userId: bigint) {
+  return txRepo.getDraftSummary(pool, userId);
+}
+
 export async function listForUser(userId: bigint, status: TxStatus) {
   const rows = await txRepo.listTransactions(pool, userId, status);
   return rows.map(serializeTx);

@@ -56,6 +56,13 @@ class FinappApi {
     return TransactionPageDto.fromJson(j);
   }
 
+  Future<DraftSummaryDto> fetchDraftSummary() async {
+    final j =
+        await _client.getJson('/api/transactions/drafts/summary')
+            as Map<String, dynamic>;
+    return DraftSummaryDto.fromJson(j);
+  }
+
   /// [budgetId] can be [TransactionFilter.unallocated]. [categoryIds] matches any of them.
   Future<TransactionPageDto> fetchSettled({
     required String from,

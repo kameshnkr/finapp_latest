@@ -16,7 +16,7 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import { deleteCategory } from "../services/budgetService.js";
-import { listForUserPaged } from "../services/transactionQueryService.js";
+import { getDraftSummary, listForUserPaged } from "../services/transactionQueryService.js";
 import { createDraft, settleDrafts } from "../services/transactionService.js";
 import type { TxStatus } from "../types/domain.js";
 import { startOfDayIso } from "../utils/calendarDate.js";
@@ -157,6 +157,16 @@ async function main(): Promise<void> {
   check("3f. the other account", await readAll("draft", 100, { accountIds: [account] }), ["11.00"]);
   check("3g. two accounts", await readAll("draft", 1, { accountIds: [account, second] }), ["11.00", "9.00", "10.00"]);
   check("3h. another user sees nothing", await readAll("settled", 100, { accountIds: [second] }, other), []);
+
+  // ───────────────────────────────────────────────────────────────────────
+  console.log("\n4. Draft summary");
+  check("4a. counts drafts only, not settled ones", await getDraftSummary(user),
+    { count: 3, oldestDate: "2026-01-21", latestDate: "2026-01-22" });
+  await createDraft(user, account, "debit", "12.00", null, "2023-05-06");
+  check("4b. includes drafts older than the list's default range", await getDraftSummary(user),
+    { count: 4, oldestDate: "2023-05-06", latestDate: "2026-01-22" });
+  check("4c. another user has none", await getDraftSummary(other),
+    { count: 0, oldestDate: null, latestDate: null });
 }
 
 async function cleanup(): Promise<void> {
