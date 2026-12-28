@@ -761,10 +761,22 @@ class _EditBody extends StatelessWidget {
                   child: DropdownButtonFormField<String>(
                     isExpanded: true,
                     initialValue: accountId,
-                    items: accounts
-                        .map((a) =>
-                            DropdownMenuItem(value: a.id, child: Text(a.name)))
-                        .toList(),
+                    // Can't be moved into a bank account: those are updated
+                    // from statements only
+                    items: accounts.map((a) {
+                      final enabled = a.isCash || a.id == tx.accountId;
+                      return DropdownMenuItem(
+                        value: a.id,
+                        enabled: enabled,
+                        child: Text(
+                          enabled ? a.name : '${a.name} (bank)',
+                          overflow: TextOverflow.ellipsis,
+                          style: enabled
+                              ? null
+                              : TextStyle(color: Theme.of(context).disabledColor),
+                        ),
+                      );
+                    }).toList(),
                     onChanged: (v) => onAccountChanged(v!),
                     decoration: const InputDecoration(
                         labelText: 'Account', isDense: true),

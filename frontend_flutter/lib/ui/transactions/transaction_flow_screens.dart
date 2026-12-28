@@ -18,6 +18,7 @@ class TransactionsScreen extends StatefulWidget {
     this.initialTab = 1,
     this.settledFilters,
     this.draftFilters,
+    this.draftAccountId,
   });
 
   /// 0 = Add Draft   1 = Drafts   2 = Settled
@@ -30,6 +31,10 @@ class TransactionsScreen extends StatefulWidget {
   /// The same for the Drafts tab. Only for [initialTab] 1.
   final FilterSelection? draftFilters;
 
+  /// Account already selected in the Add Draft tab, which opens on Manual or
+  /// Statement to match it. Only for [initialTab] 0, and only the first time.
+  final String? draftAccountId;
+
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
 }
@@ -39,6 +44,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
   late TabController _tabCtrl;
   late final AppController _app;
   late FilterSelection? _settledFilters = widget.settledFilters;
+  late String? _draftAccountId = widget.draftAccountId;
   late int _tab;
 
   @override
@@ -55,6 +61,11 @@ class _TransactionsScreenState extends State<TransactionsScreen>
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _settledFilters = null);
+      });
+    }
+    if (_draftAccountId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _draftAccountId = null);
       });
     }
     _tabCtrl = TabController(
@@ -150,7 +161,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
         child: TabBarView(
           controller: _tabCtrl,
           children: [
-            const _AddDraftContent(),
+            _AddDraftContent(initialAccountId: _draftAccountId),
             const DraftsPage(),
             SettledPage(initialFilters: _settledFilters),
           ],
@@ -163,14 +174,26 @@ class _TransactionsScreenState extends State<TransactionsScreen>
 // ── Add Draft tab content  (Manual / Statement toggle + page) ─────────────────
 
 class _AddDraftContent extends StatefulWidget {
-  const _AddDraftContent();
+  const _AddDraftContent({this.initialAccountId});
+
+  final String? initialAccountId;
 
   @override
   State<_AddDraftContent> createState() => _AddDraftContentState();
 }
 
 class _AddDraftContentState extends State<_AddDraftContent> {
-  bool _isStatement = false;
+  late bool _isStatement;
+
+  /// Opens on the one that can be used with the account, or with any at all.
+  @override
+  void initState() {
+    super.initState();
+    final accounts = context.read<AppController>().accounts;
+    final id = widget.initialAccountId;
+    final usable = id == null ? accounts : accounts.where((a) => a.id == id);
+    _isStatement = usable.isNotEmpty && !usable.any((a) => a.isCash);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -192,8 +215,11 @@ class _AddDraftContentState extends State<_AddDraftContent> {
         ),
         Expanded(
           child: _isStatement
-              ? const StatementUploadPage()
-              : const AddDraftPage(),
+              ? StatementUploadPage(initialAccountId: widget.initialAccountId)
+              : AddDraftPage(
+                  initialAccountId: widget.initialAccountId,
+                  onUseStatement: () => setState(() => _isStatement = true),
+                ),
         ),
       ],
     );

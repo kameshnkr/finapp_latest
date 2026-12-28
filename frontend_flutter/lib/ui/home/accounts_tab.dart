@@ -161,9 +161,17 @@ class _AccountCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(a.name,
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600)),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(a.name,
+                                style: theme.textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600)),
+                          ),
+                          const SizedBox(width: 8),
+                          _TypeBadge(isCash: a.isCash),
+                        ],
+                      ),
                       const SizedBox(height: 2),
                       // Balance — featured number (same visual weight as
                       // Spent/Available in budget cards)
@@ -247,6 +255,37 @@ class _AccountCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TypeBadge extends StatelessWidget {
+  const _TypeBadge({required this.isCash});
+  final bool isCash;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withAlpha(120),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isCash ? Icons.payments_outlined : Icons.account_balance_outlined,
+            size: 11,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          Text(isCash ? 'Cash' : 'Bank',
+              style: theme.textTheme.labelSmall?.copyWith(color: color)),
+        ],
       ),
     );
   }

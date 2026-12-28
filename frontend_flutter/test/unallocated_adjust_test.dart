@@ -34,6 +34,7 @@ Future<List<Map<String, dynamic>>> _open(
         });
       case '/api/budgets/':
         return ok({'budgets': []});
+      case '/api/accounts/A':
       case '/api/accounts/A/reallocate':
         moves.add(jsonDecode(request.body) as Map<String, dynamic>);
         return ok({'success': true});
@@ -143,6 +144,20 @@ void main() {
     await _adjust(tester, 'Unallocated');
     expect(find.text('₹ 0.00'), findsOneWidget);
     expect(_enabled(tester, 'No Change'), isFalse);
+  });
+
+  testWidgets('the balance has no Adjust, and Save only sends the name and type', (tester) async {
+    final sent = await _open(tester, '1000', {'Food': '300'});
+    expect(find.text('₹ 1000'), findsOneWidget);
+    expect(find.text('Adjust'), findsNWidgets(2)); // Unallocated and Food
+    await tester.enterText(find.byType(TextField), 'HDFC Salary');
+    await tester.tap(find.text('Cash'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change to Cash'));
+    await tester.pumpAndSettle();
+    expect(sent.single, {'name': 'HDFC Salary', 'accountType': 'cash', 'version': 3});
   });
 
   testWidgets('no Adjust on Unallocated without budgets', (tester) async {

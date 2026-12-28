@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import type { AccountType } from "../types/domain.js";
 import { nextId } from "../utils/id.js";
 
 export type AccountRow = {
@@ -6,6 +7,7 @@ export type AccountRow = {
   user_id: bigint;
   name: string;
   total_balance: string;
+  account_type: AccountType;
   description: string | null;
   version: number;
   created_at: Date;
@@ -30,7 +32,7 @@ export async function listAccounts(
   userId: bigint
 ): Promise<AccountRow[]> {
   const r = await pool.query<AccountRow>(
-    `SELECT id, user_id, name, total_balance::text, description, version, created_at, updated_at
+    `SELECT id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at
      FROM accounts WHERE user_id = $1 ORDER BY created_at ASC`,
     [userId]
   );
@@ -43,7 +45,7 @@ export async function getAccountForUser(
   accountId: bigint
 ): Promise<AccountRow | null> {
   const r = await pool.query<AccountRow>(
-    `SELECT id, user_id, name, total_balance::text, description, version, created_at, updated_at
+    `SELECT id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at
      FROM accounts WHERE id = $1 AND user_id = $2`,
     [accountId, userId]
   );
@@ -54,35 +56,34 @@ export async function insertAccount(
   client: Pool | PoolClient,
   userId: bigint,
   name: string,
-  totalBalance: string
+  totalBalance: string,
+  accountType: AccountType = "bank"
 ): Promise<AccountRow> {
   const id = nextId();
   const r = await client.query<AccountRow>(
-    `INSERT INTO accounts (id, user_id, name, total_balance)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, user_id, name, total_balance::text, description, version, created_at, updated_at`,
-    [id, userId, name, totalBalance]
+    `INSERT INTO accounts (id, user_id, name, total_balance, account_type)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at`,
+    [id, userId, name, totalBalance, accountType]
   );
   return r.rows[0]!;
 }
 
-export async function updateAccountBalance(
+/** accountType null keeps the current one. */
+export async function updateAccountDetails(
   client: Pool | PoolClient,
   userId: bigint,
   accountId: bigint,
-  totalBalance: string,
-  version: number,
-  name?: string
+  name: string,
+  accountType: AccountType | null,
+  version: number
 ): Promise<AccountRow | null> {
   const r = await client.query<AccountRow>(
-    `UPDATE accounts
-     SET total_balance = $1,
-         name = COALESCE($5, name),
-         version = version + 1,
-         updated_at = now()
+    `UPDATE accounts SET name = $1, account_type = COALESCE($5, account_type),
+       version = version + 1, updated_at = now()
      WHERE id = $2 AND user_id = $3 AND version = $4
-     RETURNING id, user_id, name, total_balance::text, description, version, created_at, updated_at`,
-    [totalBalance, accountId, userId, version, name ?? null]
+     RETURNING id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at`,
+    [name, accountId, userId, version, accountType]
   );
   return r.rows[0] ?? null;
 }
@@ -96,7 +97,7 @@ export async function adjustAccountBalance(
   const r = await client.query<AccountRow>(
     `UPDATE accounts SET total_balance = total_balance + $1::numeric, version = version + 1, updated_at = now()
      WHERE id = $2 AND user_id = $3
-     RETURNING id, user_id, name, total_balance::text, description, version, created_at, updated_at`,
+     RETURNING id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at`,
     [delta, accountId, userId]
   );
   return r.rows[0] ?? null;

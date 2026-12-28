@@ -17,7 +17,8 @@ class HomeIssuesBar extends StatelessWidget {
   final List<HomeIssue> issues;
   final ValueChanged<HomeIssue> onAction;
 
-  /// Called with the id of the account the tapped message links to.
+  /// Called with the id of the account the tapped message links to. A message
+  /// without one does the same as its button when tapped.
   final ValueChanged<String> onAccountTap;
 
   @override
@@ -194,11 +195,11 @@ class _IssuePagesState extends State<_IssuePages> {
           Expanded(
             // All of the text, as the link alone is a small target.
             child: Semantics(
-              link: account != null,
+              link: true,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: account == null
-                    ? null
+                    ? () => widget.onAction(issue)
                     : () => widget.onAccountTap(account.id),
                 child: Align(
                   alignment: Alignment.centerLeft,

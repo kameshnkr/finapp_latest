@@ -70,17 +70,6 @@ export async function adjustAllocation(
   );
 }
 
-export async function deleteAllocation(
-  client: Pool | PoolClient,
-  accountId: bigint,
-  budgetId: bigint
-): Promise<void> {
-  await client.query(
-    `DELETE FROM account_budget_allocations WHERE account_id = $1 AND budget_id = $2`,
-    [accountId, budgetId]
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Batch / budget-centric helpers
 // ---------------------------------------------------------------------------

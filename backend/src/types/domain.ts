@@ -9,6 +9,9 @@ export type JobStatus =
   | "FAILED"
   | "AWAITING_CONFIRMATION"
   | "REJECTED";
+/** Where an account gets its transactions: statements or manual entries. */
+export type AccountType = "bank" | "cash";
+
 export type TxStatus = "draft" | "settled";
 export type TxSource = "manual" | "gmail" | "statement";
 export type TransactionType = "expense" | "expense_refund" | "transfer" | "balance_adjustment";

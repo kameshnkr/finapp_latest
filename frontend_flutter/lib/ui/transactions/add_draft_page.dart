@@ -9,11 +9,22 @@ import '../../utils/amount_formatter.dart';
 import '../../utils/period_labels.dart';
 import '../widgets/app_numpad.dart';
 import '../widgets/app_textpad.dart';
+import 'account_choices.dart';
 
 enum _Stage { amount, account, note }
 
 class AddDraftPage extends StatefulWidget {
-  const AddDraftPage({super.key});
+  const AddDraftPage({
+    super.key,
+    this.initialAccountId,
+    required this.onUseStatement,
+  });
+
+  /// Already selected for the first draft, which then skips the account step.
+  final String? initialAccountId;
+
+  /// Switches to uploading a statement.
+  final VoidCallback onUseStatement;
 
   @override
   State<AddDraftPage> createState() => _AddDraftPageState();
@@ -23,7 +34,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
   _Stage _stage = _Stage.amount;
   String _amount = '';
   String? _direction;
-  String? _accountId;
+  late String? _accountId = widget.initialAccountId;
   String _note = '';
 
   /// null = today
@@ -90,6 +101,11 @@ class _AddDraftPageState extends State<AddDraftPage> {
     final accounts = app.accounts;
     final cs = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
+
+    // Said before an amount is typed, not after
+    if (accounts.isNotEmpty && !accounts.any((a) => a.isCash)) {
+      return _NoCashAccounts(onUseStatement: widget.onUseStatement);
+    }
 
     final hasDigits = RegExp(r'\d').hasMatch(_amount);
     final amountColor = _direction == 'debit'
@@ -218,6 +234,11 @@ class _AddDraftPageState extends State<AddDraftPage> {
     return _accountId!;
   }
 
+  void _pickDirection(String direction) => setState(() {
+        _direction = direction;
+        _stage = _accountId == null ? _Stage.account : _Stage.note;
+      });
+
   Widget _buildControl({
     Key? key,
     required List<AccountDto> accounts,
@@ -254,10 +275,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
                     textColor: AppColors.gain,
                     fillColor: AppColors.gain.withAlpha(20),
                     borderColor: AppColors.gain.withAlpha(80),
-                    onPressed: () => setState(() {
-                      _direction = 'credit';
-                      _stage = _Stage.account;
-                    }),
+                    onPressed: () => _pickDirection('credit'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -269,10 +287,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
                     textColor: Colors.red.shade700,
                     fillColor: Colors.red.shade50,
                     borderColor: Colors.red.shade200,
-                    onPressed: () => setState(() {
-                      _direction = 'debit';
-                      _stage = _Stage.account;
-                    }),
+                    onPressed: () => _pickDirection('debit'),
                   ),
                 ),
               ],
@@ -296,17 +311,16 @@ class _AddDraftPageState extends State<AddDraftPage> {
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 320),
               child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: accounts
-                      .map((a) => _AccountTile(
-                            account: a,
-                            onTap: () => setState(() {
-                              _accountId = a.id;
-                              _stage = _Stage.note;
-                            }),
-                          ))
-                      .toList(),
+                child: AccountChoices(
+                  accounts: accounts,
+                  manual: true,
+                  tile: (a) => _AccountTile(
+                    account: a,
+                    onTap: () => setState(() {
+                      _accountId = a.id;
+                      _stage = _Stage.note;
+                    }),
+                  ),
                 ),
               ),
             ),
@@ -338,6 +352,48 @@ class _AddDraftPageState extends State<AddDraftPage> {
           ],
         );
     }
+  }
+}
+
+// ── Shown instead of the numpad when every account is a bank account ──────────
+
+class _NoCashAccounts extends StatelessWidget {
+  const _NoCashAccounts({required this.onUseStatement});
+  final VoidCallback onUseStatement;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 16, 32, 48),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.payments_outlined, size: 32, color: cs.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text('Manual entries are for cash accounts',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(
+              'All your accounts are bank accounts, which are updated from '
+              'statements. You can change the type in Edit Account.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: onUseStatement,
+              child: const Text('Use Statement'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

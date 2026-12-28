@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
+import '../widgets/account_type_picker.dart';
+import 'account_type_dialog.dart';
 
 enum _CreateType { budget, account }
 
@@ -31,6 +33,7 @@ class _CreateSheet extends StatefulWidget {
 
 class _CreateSheetState extends State<_CreateSheet> {
   final _name = TextEditingController();
+  String _accountType = 'bank';
   bool _saving = false;
 
   @override
@@ -48,13 +51,22 @@ class _CreateSheetState extends State<_CreateSheet> {
   Future<void> _create() async {
     final n = _name.text.trim();
     if (n.isEmpty) return;
+    if (widget.type == _CreateType.account) {
+      final type =
+          await confirmAccountType(context, from: null, to: _accountType);
+      if (type == null || !mounted) return;
+      if (type != _accountType) {
+        setState(() => _accountType = type);
+        return;
+      }
+    }
     final app = context.read<AppController>();
     setState(() => _saving = true);
     try {
       if (widget.type == _CreateType.budget) {
         await app.api.createBudget(name: n);
       } else {
-        await app.api.createAccount(n);
+        await app.api.createAccount(n, accountType: _accountType);
       }
       await app.refreshAccountsBudgets();
       if (!mounted) return;
@@ -92,6 +104,13 @@ class _CreateSheetState extends State<_CreateSheet> {
             decoration: InputDecoration(hintText: _hint),
             onSubmitted: (_) => _create(),
           ),
+          if (widget.type == _CreateType.account) ...[
+            const SizedBox(height: 14),
+            AccountTypePicker(
+              value: _accountType,
+              onChanged: (v) => setState(() => _accountType = v),
+            ),
+          ],
           const SizedBox(height: 16),
           FilledButton(
             onPressed: _saving ? null : _create,

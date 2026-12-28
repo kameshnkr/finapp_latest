@@ -6,7 +6,8 @@ import '../../data/models/models.dart';
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
-import 'account_balance_adjust_sheet.dart';
+import '../widgets/account_type_picker.dart';
+import 'account_type_dialog.dart';
 import 'budget_reallocation_sheet.dart';
 
 class AccountEditSheet extends StatefulWidget {
@@ -20,6 +21,7 @@ class AccountEditSheet extends StatefulWidget {
 
 class _AccountEditSheetState extends State<AccountEditSheet> {
   late final TextEditingController _name = TextEditingController();
+  String _type = 'bank';
   bool _saving = false;
 
   // Seed text controllers once per account version to stay fresh after
@@ -36,6 +38,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   void _seedIfNeeded(AccountDto account) {
     if (_seededVersion != account.version) {
       _name.text = account.name;
+      _type = account.accountType;
       _seededVersion = account.version;
     }
   }
@@ -58,9 +61,13 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
     final nameVal = _name.text.trim();
     if (nameVal.isEmpty) return;
 
-    final allocs = account.allocations
-        .map((a) => {'budgetId': a.budgetId, 'amount': a.amount})
-        .toList();
+    final type = await confirmAccountType(context,
+        from: account.accountType, to: _type);
+    if (type == null || !mounted) return;
+    if (type != _type) {
+      setState(() => _type = type);
+      return;
+    }
 
     final app = context.read<AppController>();
     setState(() => _saving = true);
@@ -68,9 +75,8 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
       await app.api.updateAccount(
         account.id,
         name: nameVal,
-        totalBalance: account.totalBalance,
+        accountType: _type,
         version: account.version,
-        allocations: allocs,
       );
       await app.refreshAccountsBudgets();
       if (!mounted) return;
@@ -187,7 +193,28 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Total balance — read-only display + Adjust button
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(
+                        width: 96,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: _SectionLabel(label: 'Type'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: AccountTypePicker(
+                          value: _type,
+                          onChanged: (v) => setState(() => _type = v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Total balance — read-only: only transactions change it
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -201,23 +228,6 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                         style: theme.textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600),
                       ),
-                      const SizedBox(width: 4),
-                      TextButton.icon(
-                        onPressed: () =>
-                            showAccountBalanceAdjustSheet(context, account),
-                        icon: const Icon(Icons.tune, size: 13),
-                        label: const Text('Adjust'),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 8),
-                          textStyle:
-                              theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
                     ],
                   ),
                   const SizedBox(height: 20),

@@ -285,8 +285,17 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
       case HomeIssueAction.moveFunds:
         showBudgetReallocationSheet(context, issue.account!, issue.budgetId!);
       case HomeIssueAction.fixBudgets:
-      case HomeIssueAction.checkAccount:
         showEditAccountSheet(context, issue.account!.id);
+      case HomeIssueAction.addTransaction:
+      case HomeIssueAction.uploadStatement:
+        Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => TransactionsScreen(
+              initialTab: 0,
+              draftAccountId: issue.account!.id,
+            ),
+          ),
+        );
     }
   }
 

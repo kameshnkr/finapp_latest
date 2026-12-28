@@ -4,12 +4,14 @@ import { unlinkSync } from "fs";
 import { z } from "zod";
 import type { AuthedRequest } from "../middleware/authMiddleware.js";
 import { pool } from "../db/pool.js";
+import * as accountRepo from "../repositories/accountRepository.js";
 import * as jobRepo from "../repositories/statementJobRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import type {
   LegacyFingerprintUpgrade,
   StatementDraftItem,
 } from "../repositories/transactionRepository.js";
+import { assertTakesStatements } from "../services/accountTypeRules.js";
 import {
   ACCOUNT_RECONCILIATION_DESC,
   BALANCE_ADJUSTMENT_DESC,
@@ -47,13 +49,9 @@ export async function uploadStatement(
     const accountId = BigInt(body.accountId);
 
     // Verify the account belongs to the user
-    const accCheck = await pool.query(
-      `SELECT 1 FROM accounts WHERE id = $1 AND user_id = $2`,
-      [accountId, req.userId]
-    );
-    if ((accCheck.rowCount ?? 0) === 0) {
-      throw new HttpError(404, "Account not found");
-    }
+    const account = await accountRepo.getAccountForUser(pool, req.userId, accountId);
+    if (!account) throw new HttpError(404, "Account not found");
+    assertTakesStatements(account);
 
     const isLatestStatement =
       body.isLatestStatement === "true" ? true :

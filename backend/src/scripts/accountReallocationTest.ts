@@ -1,6 +1,6 @@
 /**
  * TEST SCRIPT — moving money inside one account (accountService.reallocateAllocation),
- * with a budget or the unallocated money as the target.
+ * with a budget or the unallocated money as the target, and editing its name.
  *
  * Runs against the database in backend/.env with a temporary user that is
  * deleted at the end. Refuses production.
@@ -12,7 +12,7 @@ import * as userRepo from "../repositories/userRepository.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
-import { reallocateAllocation } from "../services/accountService.js";
+import { reallocateAllocation, updateAccount } from "../services/accountService.js";
 import { HttpError } from "../utils/errors.js";
 
 const EMAIL = `accountrealloc_${Date.now().toString(36)}@phase9.test`;
@@ -85,6 +85,15 @@ async function main(): Promise<void> {
   check("lowered into Unallocated and a budget", await move("1000", ["500", "400"], food.id, "300", [[fuel.id, "50"]], { fromUnallocated: "150" }), [300, 450, 2]);
   check("not more than Unallocated has", await move("1000", ["500", "400"], food.id, "700", [], { fromUnallocated: "200" }), 400);
   check("not from itself", await move("1000", ["500", "400"], food.id, "600", [[food.id, "100"]]), 400);
+
+  console.log("\nRenaming");
+  const acc = await accountRepo.insertAccount(pool, user.id, "Old", "1000");
+  await allocationRepo.upsertAllocation(pool, acc.id, food.id, "500");
+  const renamed = await updateAccount(user.id, acc.id, { name: "New", version: 1 });
+  check("only the name changes", [renamed.name, Number(renamed.totalBalance), renamed.version], ["New", 1000, 2]);
+  check("budgets stay", Number(await allocationRepo.getAllocationAmount(pool, acc.id, food.id)), 500);
+  const stale = await updateAccount(user.id, acc.id, { name: "Newer", version: 1 }).catch((e) => e.status);
+  check("stale version", stale, 409);
 }
 
 main()

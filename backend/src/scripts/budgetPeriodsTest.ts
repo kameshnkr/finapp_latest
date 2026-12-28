@@ -17,7 +17,6 @@ import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
-import { adjustAccountBalance } from "../services/accountService.js";
 import { listPreviousPeriods, startNewPeriod } from "../services/budgetPeriodService.js";
 import {
   deleteCategory,
@@ -33,6 +32,7 @@ import {
 import type { ResetSchedule, TransactionType } from "../types/domain.js";
 import { latestResetDate, nextResetDate, startOfDayIso, todayForUser } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
+import { nextId } from "../utils/id.js";
 
 const RUN_TAG = Date.now().toString(36);
 const OWNER_EMAIL = `budgetperiods_owner_${RUN_TAG}@phase9.test`;
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
 
   const user = (await userRepo.createUser(pool, OWNER_EMAIL)).id;
   const other = (await userRepo.createUser(pool, OTHER_EMAIL)).id;
-  const account = (await accountRepo.insertAccount(pool, user, "Test Account", "10000")).id;
+  const account = (await accountRepo.insertAccount(pool, user, "Test Account", "10000", "cash")).id;
 
   const newBudget = async (name: string, schedule: ResetSchedule | null, funds: string) => {
     const b = await budgetRepo.insertBudget(pool, user, name, schedule ? "scheduled" : "manual", schedule);
@@ -304,13 +304,14 @@ async function main(): Promise<void> {
   check("10b. and nothing changed", [await balance(), (await view(man, "2026-03-20")).fundsAvailable], before);
   await checkRejects("10c. a future transaction date is rejected", () => draft("1", "2999-01-01"), 400);
 
-  const acc = (await accountRepo.getAccountForUser(pool, user, account))!;
-  await adjustAccountBalance(user, account, {
-    newBalance: (parseFloat(acc.total_balance) + 100).toFixed(2), unallocatedAmount: "0",
-    distributions: [{ budgetId: man.id, amount: "100" }], version: acc.version,
-  });
+  // New ones can't be made any more, but old ones are still in the history
+  await pool.query(
+    `INSERT INTO transactions (id, user_id, account_id, budget_id, direction, amount, status, source,
+       transaction_type, settled_at, transaction_date)
+     VALUES ($1, $2, $3, $4, 'debit', 100, 'settled', 'manual', 'balance_adjustment', now(), $5::date)`,
+    [nextId(), user, account, man.id, todayForUser()]);
   v = await view(man, todayForUser());
-  check("10d. a balance adjustment changes funds, not spent", [v.spent, v.fundsAvailable], ["0.00", "1090.00"]);
+  check("10d. an old balance adjustment is not spent", v.spent, "0.00");
 
   // ───────────────────────────────────────────────────────────────────────
   console.log("\n11. Editing a statement transaction: labels only");
@@ -322,7 +323,7 @@ async function main(): Promise<void> {
     `SELECT id::text FROM transactions WHERE user_id = $1 AND source = 'statement'`, [user]
   )).rows[0]!.id);
   await settleDrafts(user, [st], "expense", man.id, man.food, "2026-03-20");
-  const secondAccount = (await accountRepo.insertAccount(pool, user, "Second Account", "0")).id;
+  const secondAccount = (await accountRepo.insertAccount(pool, user, "Second Account", "0", "cash")).id;
   const balanceBefore = await balance();
   await checkRejects("11a. amount is refused", () => edit(st, "2026-03-20", { amount: "71.00" }), 400);
   await checkRejects("11b. account is refused", () => edit(st, "2026-03-20", { accountId: secondAccount }), 400);

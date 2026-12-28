@@ -13,6 +13,7 @@ class AccountDto {
     required this.name,
     required this.totalBalance,
     required this.version,
+    this.accountType = 'bank',
     this.allocations = const [],
   });
 
@@ -20,7 +21,12 @@ class AccountDto {
   final String name;
   final String totalBalance;
   final int version;
+
+  /// 'bank' gets its transactions from statements, 'cash' from manual entries.
+  final String accountType;
   final List<AllocationDto> allocations;
+
+  bool get isCash => accountType == 'cash';
 
   factory AccountDto.fromJson(Map<String, dynamic> j) {
     final allocs = (j['allocations'] as List<dynamic>? ?? [])
@@ -31,6 +37,7 @@ class AccountDto {
       name: j['name'] as String,
       totalBalance: j['totalBalance'] as String,
       version: j['version'] as int,
+      accountType: j['accountType'] as String? ?? 'bank',
       allocations: allocs,
     );
   }

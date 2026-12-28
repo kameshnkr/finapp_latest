@@ -10,6 +10,8 @@ import 'package:finapp/ui/home/budget_reallocation_sheet.dart';
 import 'package:finapp/ui/home/home_issues.dart';
 import 'package:finapp/ui/home/home_issues_bar.dart';
 import 'package:finapp/ui/home/home_screen.dart';
+import 'package:finapp/ui/transactions/add_draft_page.dart';
+import 'package:finapp/ui/transactions/drafts_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -19,8 +21,9 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
 /// [budgets] maps a budget name (also used as its id) to its amount.
-Map<String, dynamic> _json(String name, String balance, Map<String, String> budgets) => {
-      'id': name, 'name': name, 'totalBalance': balance, 'version': 1,
+Map<String, dynamic> _json(String name, String balance, Map<String, String> budgets,
+        {String type = 'bank'}) => {
+      'id': name, 'name': name, 'totalBalance': balance, 'version': 1, 'accountType': type,
       'allocations': [
         for (final e in budgets.entries)
           {'budgetId': e.key, 'budgetName': e.key, 'amount': e.value},
@@ -94,13 +97,13 @@ void main() {
     test('a negative budget, with where the money can come from', () {
       final issue = findHomeIssues(
           [_acc('HDFC', '100', {'Food': '-500', 'Fuel': '600'})], 0).single;
-      expect(issue.message, 'Food has a negative balance of -\u2060₹500 in the HDFC account. Move money from another budget.');
+      expect(issue.message, 'Food is negative (-\u2060₹500) in the HDFC account. Add money from another budget.');
       expect(issue.action, HomeIssueAction.moveFunds);
       expect(issue.budgetId, 'Food');
       expect(_messages([_acc('HDFC', '100', {'Food': '-500'})]),
-          ['Food has a negative balance of -\u2060₹500 in the HDFC account. Move money from Unallocated.']);
+          ['Food is negative (-\u2060₹500) in the HDFC account. Add money from Unallocated.']);
       expect(_messages([_acc('Union Account', '100', {'Food': '-500'})]),
-          ['Food has a negative balance of -\u2060₹500 in the Union Account. Move money from Unallocated.']);
+          ['Food is negative (-\u2060₹500) in the Union Account. Add money from Unallocated.']);
     });
 
     test('budgets above the balance', () {
@@ -113,16 +116,21 @@ void main() {
     test('an account below zero hides its other problems', () {
       final issue = findHomeIssues([_acc('HDFC', '-20', {'Food': '-500'})], 0).single;
       expect(issue.message,
-          "HDFC balance is -\u2060₹20. Check for missing income or correct it.");
-      expect(issue.action, HomeIssueAction.checkAccount);
+          'HDFC balance is negative (-\u2060₹20). Upload the latest statement to correct it.');
+      expect(issue.action, HomeIssueAction.uploadStatement);
+
+      final cash = findHomeIssues(
+          [AccountDto.fromJson(_json('Wallet', '-20', {}, type: 'cash'))], 0).single;
+      expect(cash.message, 'Wallet balance is negative (-\u2060₹20). Add a transaction to correct it.');
+      expect(cash.action, HomeIssueAction.addTransaction);
     });
 
     test('the linked account name is kept apart, even if the budget has the same name', () {
       final text = findHomeIssues(
           [_acc('HDFC', '100', {'HDFC': '-5', 'Fuel': '105'})], 0).single.text;
-      expect(text.before, 'HDFC has a negative balance of -\u2060₹5 in the ');
+      expect(text.before, 'HDFC is negative (-\u2060₹5) in the ');
       expect(text.link, 'HDFC');
-      expect(text.after, ' account. Move money from another budget.');
+      expect(text.after, ' account. Add money from another budget.');
     });
 
     test('largest first', () {
@@ -141,7 +149,7 @@ void main() {
       final issues = findHomeIssues([food], 12);
       expect(issues.map((i) => i.message), [
         '12 drafts pending. Settle them to see your latest balances.',
-        'Food has a negative balance of -\u2060₹5 in the A account. Settling drafts may fix this.',
+        'Food is negative (-\u2060₹5) in the A account. Settling drafts may fix this.',
       ]);
       expect(issues.map((i) => i.action), [HomeIssueAction.settleDrafts, HomeIssueAction.settleDraftsFirst]);
 
@@ -239,10 +247,12 @@ void main() {
         }
       }
 
-      // The drafts message names no account
+      // The drafts message names no account: it opens the drafts, as its button does
       await tester.tap(find.textContaining('drafts pending'));
       await tester.pumpAndSettle();
-      expect(find.text('Add New Budget'), findsOneWidget);
+      expect(find.byType(DraftsPage), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
       await tester.pumpAndSettle();
@@ -303,24 +313,51 @@ void main() {
       Navigator.of(tester.element(find.byType(BudgetReallocationSheet))).pop();
       await tester.pumpAndSettle();
 
-      for (final (account, label) in [
-        (_json('HDFC', '100', {'Food': '600'}), 'Fix Budgets'),
-        (_json('HDFC', '-1', {}), 'Check Account'),
-      ]) {
-        s.accounts = [account];
-        await s.app.refreshAll();
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(label));
-        await tester.pumpAndSettle();
-        expect(find.byType(AccountEditSheet), findsOneWidget);
-        Navigator.of(tester.element(find.byType(AccountEditSheet))).pop();
-        await tester.pumpAndSettle();
-      }
+      s.accounts = [_json('HDFC', '100', {'Food': '600'})];
+      await s.app.refreshAll();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fix Budgets'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AccountEditSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AccountEditSheet))).pop();
+      await tester.pumpAndSettle();
 
       s.accounts = [_json('HDFC', '1', {})];
       await s.app.refreshAll();
       await tester.pumpAndSettle();
       expect(find.byType(HomeIssuesBar), findsNothing);
+    });
+
+    testWidgets('Add Transaction opens Add Draft with the account selected, once', (tester) async {
+      tester.view.physicalSize = const Size(400, 800); // the numpad needs a phone's height
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _Server()..accounts = [_json('Union', '50', {}, type: 'cash'), _json('HDFC', '-300', {}, type: 'cash')];
+      await s.open(tester);
+      await tester.tap(find.text('Add Transaction'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddDraftPage), findsOneWidget);
+      expect(find.text('HDFC'), findsOneWidget);
+
+      Future<void> enterAmount() async {
+        await tester.tap(find.text('3'));
+        await tester.pump();
+        await tester.tap(find.text('Credited'));
+        await tester.pumpAndSettle();
+      }
+
+      await enterAmount();
+      expect(find.text('Select Account'), findsNothing);
+      expect(find.text('Add a note'), findsOneWidget);
+
+      // Coming back from another tab starts fresh
+      await tester.tap(find.text('Settled'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Draft'));
+      await tester.pumpAndSettle();
+      expect(find.text('HDFC'), findsNothing);
+      await enterAmount();
+      expect(find.text('Select Account'), findsOneWidget);
     });
 
     testWidgets('notices drafts added elsewhere, reloading only then', (tester) async {

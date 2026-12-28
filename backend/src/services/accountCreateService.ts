@@ -2,12 +2,17 @@ import { pool } from "../db/pool.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
+import type { AccountType } from "../types/domain.js";
 
-export async function createAccount(userId: bigint, name: string) {
+export async function createAccount(
+  userId: bigint,
+  name: string,
+  accountType: AccountType = "bank"
+) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const acc = await accountRepo.insertAccount(client, userId, name, "0");
+    const acc = await accountRepo.insertAccount(client, userId, name, "0", accountType);
     const budgets = await budgetRepo.listBudgets(client, userId);
     for (const b of budgets) {
       await allocationRepo.upsertAllocation(client, acc.id, b.id, "0");
@@ -17,6 +22,7 @@ export async function createAccount(userId: bigint, name: string) {
       id: acc.id.toString(),
       name: acc.name,
       totalBalance: acc.total_balance,
+      accountType: acc.account_type,
       version: acc.version,
     };
   } catch (e) {

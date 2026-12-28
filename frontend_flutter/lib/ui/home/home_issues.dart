@@ -6,7 +6,8 @@ enum HomeIssueAction {
   settleDraftsFirst('Settle Drafts First'),
   moveFunds('Move Funds'),
   fixBudgets('Fix Budgets'),
-  checkAccount('Check Account');
+  addTransaction('Add Transaction'),
+  uploadStatement('Upload Statement');
 
   const HomeIssueAction(this.label);
   final String label;
@@ -101,10 +102,14 @@ List<_Negative> _negativesOf(AccountDto account) {
         problem: (
           before: '',
           link: account.name,
-          after: ' balance is ${_rupees(balance)}.',
+          after: ' balance is negative (${_rupees(balance)}).',
         ),
-        fix: 'Check for missing income or correct it.',
-        action: HomeIssueAction.checkAccount,
+        fix: account.isCash
+            ? 'Add a transaction to correct it.'
+            : 'Upload the latest statement to correct it.',
+        action: account.isCash
+            ? HomeIssueAction.addTransaction
+            : HomeIssueAction.uploadStatement,
         account: account,
         budgetId: null,
         budgetName: null,
@@ -135,8 +140,8 @@ List<_Negative> _negativesOf(AccountDto account) {
         (
           paise: -_paise(a.amount),
           problem: (
-            before: '${a.budgetName} has a negative balance of '
-                '${_rupees(_paise(a.amount))} in the ',
+            before: '${a.budgetName} is negative '
+                '(${_rupees(_paise(a.amount))}) in the ',
             link: account.name,
             // Not "the Union Account account"
             after: account.name.trim().toLowerCase().endsWith('account')
@@ -144,8 +149,8 @@ List<_Negative> _negativesOf(AccountDto account) {
                 : ' account.',
           ),
           fix: unallocated + _paise(a.amount) >= 0
-              ? 'Move money from Unallocated.'
-              : 'Move money from another budget.',
+              ? 'Add money from Unallocated.'
+              : 'Add money from another budget.',
           action: HomeIssueAction.moveFunds,
           account: account,
           budgetId: a.budgetId,

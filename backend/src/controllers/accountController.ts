@@ -4,15 +4,11 @@ import type { AuthedRequest } from "../middleware/authMiddleware.js";
 import * as accountService from "../services/accountService.js";
 import * as accountCreateService from "../services/accountCreateService.js";
 
+const accountTypeSchema = z.enum(["bank", "cash"]);
+
 const updateSchema = z.object({
-  name: z.string().min(1).optional(),
-  totalBalance: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
-  allocations: z.array(
-    z.object({
-      budgetId: z.string().transform((s) => BigInt(s)),
-      amount: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
-    })
-  ),
+  name: z.string().trim().min(1),
+  accountType: accountTypeSchema.optional(),
   version: z.number().int().positive(),
 });
 
@@ -39,24 +35,9 @@ const reallocateSchema = z.object({
   version: z.number().int().positive(),
 });
 
-const adjustBalanceSchema = z.object({
-  newBalance: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
-  unallocatedAmount: z
-    .string()
-    .regex(/^\d+(\.\d{1,2})?$/)
-    .optional()
-    .default("0"),
-  distributions: z.array(
-    z.object({
-      budgetId: z.string().transform((s) => BigInt(s)),
-      amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
-    })
-  ),
-  version: z.number().int().positive(),
-});
-
 const createSchema = z.object({
   name: z.string().min(1),
+  accountType: accountTypeSchema.default("bank"),
 });
 
 export async function list(req: AuthedRequest, res: Response): Promise<void> {
@@ -70,15 +51,7 @@ export async function update(
 ): Promise<void> {
   const accountId = BigInt(req.params.id);
   const body = updateSchema.parse(req.body);
-  const result = await accountService.updateAccount(req.userId, accountId, {
-    name: body.name,
-    totalBalance: body.totalBalance,
-    allocations: body.allocations.map((a) => ({
-      budgetId: a.budgetId,
-      amount: a.amount,
-    })),
-    version: body.version,
-  });
+  const result = await accountService.updateAccount(req.userId, accountId, body);
   res.json({ account: result });
 }
 
@@ -101,29 +74,15 @@ export async function reallocate(
   res.json({ success: true });
 }
 
-export async function adjustBalance(
-  req: AuthedRequest,
-  res: Response
-): Promise<void> {
-  const accountId = BigInt(req.params.id);
-  const body = adjustBalanceSchema.parse(req.body);
-  await accountService.adjustAccountBalance(req.userId, accountId, {
-    newBalance: body.newBalance,
-    unallocatedAmount: body.unallocatedAmount,
-    distributions: body.distributions.map((d) => ({
-      budgetId: d.budgetId,
-      amount: d.amount,
-    })),
-    version: body.version,
-  });
-  res.json({ success: true });
-}
-
 export async function create(
   req: AuthedRequest,
   res: Response
 ): Promise<void> {
   const body = createSchema.parse(req.body);
-  const result = await accountCreateService.createAccount(req.userId, body.name);
+  const result = await accountCreateService.createAccount(
+    req.userId,
+    body.name,
+    body.accountType
+  );
   res.status(201).json({ account: result });
 }

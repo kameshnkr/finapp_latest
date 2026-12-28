@@ -5,6 +5,7 @@ import type { TransactionRow } from "../repositories/transactionRepository.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as periodRepo from "../repositories/budgetPeriodRepository.js";
 import type { Direction, TransactionType } from "../types/domain.js";
+import { assertTakesManualEntries } from "./accountTypeRules.js";
 import { ensurePeriodFor, ensurePeriods, lockBudget } from "./budgetPeriodService.js";
 import { applySettlement, revertSettlement } from "./settlementService.js";
 import { addDays, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
@@ -26,11 +27,9 @@ export async function createDraft(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const r = await client.query(
-      `SELECT 1 FROM accounts WHERE id = $1 AND user_id = $2`,
-      [accountId, userId]
-    );
-    if (r.rowCount === 0) throw new HttpError(404, "Account not found");
+    const acc = await accountRepo.getAccountForUser(client, userId, accountId);
+    if (!acc) throw new HttpError(404, "Account not found");
+    assertTakesManualEntries(acc);
     const row = await txRepo.insertDraft(
       client,
       userId,
@@ -185,6 +184,11 @@ export async function updateSettledTransaction(
       body.accountId
     );
     if (!acc) throw new HttpError(404, "Account not found");
+    // Moving it there would be a manual entry too. One that is already there,
+    // from before the account was a bank account, can still be edited.
+    if (current.account_id.toString() !== body.accountId.toString()) {
+      assertTakesManualEntries(acc);
+    }
 
     // Both budgets, in a fixed order so two edits can't wait on each other
     const budgetIds = [current.budget_id, body.budgetId]

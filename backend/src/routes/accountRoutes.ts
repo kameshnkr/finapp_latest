@@ -34,10 +34,3 @@ accountRouter.post(
     accountController.reallocate(req as AuthedRequest, res)
   )
 );
-
-accountRouter.post(
-  "/:id/adjustBalance",
-  asyncHandler((req, res) =>
-    accountController.adjustBalance(req as AuthedRequest, res)
-  )
-);

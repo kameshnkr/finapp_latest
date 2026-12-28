@@ -165,21 +165,13 @@ class FinappApi {
 
   Future<void> updateAccount(
     String id, {
-    String? name,
-    required String totalBalance,
+    required String name,
+    required String accountType,
     required int version,
-    required List<Map<String, String>> allocations,
   }) async {
     await _client.patchJson(
       '/api/accounts/$id',
-      body: {
-        if (name != null) 'name': name,
-        'totalBalance': totalBalance,
-        'version': version,
-        'allocations': allocations
-            .map((a) => {'budgetId': a['budgetId']!, 'amount': a['amount']!})
-            .toList(),
-      },
+      body: {'name': name, 'accountType': accountType, 'version': version},
     );
   }
 
@@ -331,28 +323,9 @@ class FinappApi {
     return j['movedCount'] as int;
   }
 
-  Future<void> adjustBalance(
-    String accountId, {
-    required String newBalance,
-    required String unallocatedAmount,
-    required List<Map<String, String>> distributions,
-    required int version,
-  }) async {
-    await _client.postJson(
-      '/api/accounts/$accountId/adjustBalance',
-      body: {
-        'newBalance': newBalance,
-        'unallocatedAmount': unallocatedAmount,
-        'distributions': distributions
-            .map((d) => {'budgetId': d['budgetId']!, 'amount': d['amount']!})
-            .toList(),
-        'version': version,
-      },
-    );
-  }
-
-  Future<void> createAccount(String name) async {
-    await _client.postJson('/api/accounts/', body: {'name': name});
+  Future<void> createAccount(String name, {required String accountType}) async {
+    await _client.postJson('/api/accounts/',
+        body: {'name': name, 'accountType': accountType});
   }
 
   Future<StatementJobDto> uploadStatement({

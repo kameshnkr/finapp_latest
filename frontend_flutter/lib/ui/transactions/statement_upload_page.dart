@@ -8,11 +8,15 @@ import '../../core/app_theme.dart';
 import '../../data/api_client.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import 'account_choices.dart';
 import 'pdf_password_sheet.dart';
 import 'transaction_flow_screens.dart';
 
 class StatementUploadPage extends StatefulWidget {
-  const StatementUploadPage({super.key});
+  const StatementUploadPage({super.key, this.initialAccountId});
+
+  /// Already selected when the page opens.
+  final String? initialAccountId;
 
   @override
   State<StatementUploadPage> createState() => _StatementUploadPageState();
@@ -24,8 +28,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
     with SingleTickerProviderStateMixin {
   _UploadStage _stage = _UploadStage.selectAccount;
 
-  String? _selectedAccountId;
-  String? _selectedAccountName;
+  late String? _selectedAccountId = widget.initialAccountId;
   String? _pickedFileName;
   // null = not set (auto-detect), true/false = user explicitly chose
   bool? _isLatestStatement = true;
@@ -411,14 +414,15 @@ class _StatementUploadPageState extends State<StatementUploadPage>
                 const SizedBox(height: 10),
 
                 // Account list
-                ...accounts.map((a) => _AccountTile(
-                      account: a,
-                      isSelected: _selectedAccountId == a.id,
-                      onTap: () => setState(() {
-                        _selectedAccountId = a.id;
-                        _selectedAccountName = a.name;
-                      }),
-                    )),
+                AccountChoices(
+                  accounts: accounts,
+                  manual: false,
+                  tile: (a) => _AccountTile(
+                    account: a,
+                    isSelected: _selectedAccountId == a.id,
+                    onTap: () => setState(() => _selectedAccountId = a.id),
+                  ),
+                ),
               ],
             ),
           ),

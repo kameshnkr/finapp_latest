@@ -2,10 +2,8 @@ import { pool } from "../db/pool.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
-import * as txRepo from "../repositories/transactionRepository.js";
 import type { AccountRow } from "../repositories/accountRepository.js";
-import type { Direction } from "../types/domain.js";
-import { todayForUser } from "../utils/calendarDate.js";
+import type { AccountType } from "../types/domain.js";
 import { HttpError } from "../utils/errors.js";
 
 export async function listAccountsWithAllocations(userId: bigint) {
@@ -31,6 +29,7 @@ function serializeAccount(a: AccountRow) {
     id: a.id.toString(),
     name: a.name,
     totalBalance: a.total_balance,
+    accountType: a.account_type,
     description: a.description,
     version: a.version,
     createdAt: a.created_at.toISOString(),
@@ -188,157 +187,17 @@ export async function reallocateAllocation(
   }
 }
 
-export async function adjustAccountBalance(
-  userId: bigint,
-  accountId: bigint,
-  body: {
-    newBalance: string;
-    unallocatedAmount: string;
-    distributions: { budgetId: bigint; amount: string }[];
-    version: number;
-  }
-) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-
-    const acc = await accountRepo.getAccountForUser(client, userId, accountId);
-    if (!acc) throw new HttpError(404, "Account not found");
-    if (acc.version !== body.version) throw new HttpError(409, "Version conflict");
-
-    const currentBalance = parseFloat(acc.total_balance);
-    const newBalance = parseFloat(body.newBalance);
-    const delta = parseFloat((newBalance - currentBalance).toFixed(2));
-
-    if (Math.abs(delta) < 0.005) {
-      await client.query("COMMIT");
-      return;
-    }
-
-    const unallocAmt = parseFloat(body.unallocatedAmount);
-    const distTotal = body.distributions.reduce((s, d) => s + parseFloat(d.amount), 0);
-    const totalHandled = parseFloat((unallocAmt + distTotal).toFixed(2));
-
-    if (Math.abs(totalHandled - Math.abs(delta)) > 0.015) {
-      throw new HttpError(
-        400,
-        `Distributions (${totalHandled.toFixed(2)}) must equal balance change (${Math.abs(delta).toFixed(2)})`
-      );
-    }
-    if (unallocAmt < 0) throw new HttpError(400, "Unallocated amount cannot be negative");
-
-    for (const d of body.distributions) {
-      const budget = await budgetRepo.getBudgetForUser(client, userId, d.budgetId);
-      if (!budget) throw new HttpError(404, "Budget not found");
-      if (parseFloat(d.amount) < 0) throw new HttpError(400, "Distribution amount cannot be negative");
-    }
-
-    // ── Update account total_balance ─────────────────────────────────────
-    await client.query(
-      `UPDATE accounts SET total_balance = $1, version = version + 1, updated_at = now()
-       WHERE id = $2 AND user_id = $3`,
-      [newBalance.toFixed(2), accountId, userId]
-    );
-
-    // ── Apply budget allocation changes ──────────────────────────────────
-    const allAllocs = await allocationRepo.listAllocationsForAccounts(client, [accountId]);
-    const allocMap = new Map(allAllocs.map((a) => [a.budget_id.toString(), a.amount]));
-
-    for (const d of body.distributions) {
-      const current = parseFloat(allocMap.get(d.budgetId.toString()) ?? "0");
-      const amt = parseFloat(d.amount);
-      // Increase: add to budget. Decrease: deduct from budget.
-      const newAlloc = delta > 0
-        ? (current + amt).toFixed(2)
-        : (current - amt).toFixed(2);
-      await allocationRepo.upsertAllocation(client, accountId, d.budgetId, newAlloc);
-    }
-
-    // ── Insert balance-adjustment transaction records ─────────────────────
-    // One record per distribution destination so the user can see exactly
-    // where the balance change was absorbed.
-    const direction: Direction = delta > 0 ? "credit" : "debit";
-    const today = todayForUser();
-
-    if (unallocAmt > 0.005) {
-      await txRepo.insertBalanceAdjustmentTx(
-        client, userId, accountId, direction, unallocAmt.toFixed(2), null, today
-      );
-    }
-
-    for (const d of body.distributions) {
-      const amt = parseFloat(d.amount);
-      if (amt > 0.005) {
-        await txRepo.insertBalanceAdjustmentTx(
-          client, userId, accountId, direction, d.amount, d.budgetId, today
-        );
-      }
-    }
-
-    await client.query("COMMIT");
-  } catch (e) {
-    await client.query("ROLLBACK");
-    throw e;
-  } finally {
-    client.release();
-  }
-}
-
+/** Name and type only: the balance changes through transactions, budgets through reallocation. */
 export async function updateAccount(
   userId: bigint,
   accountId: bigint,
-  body: {
-    name?: string;
-    totalBalance: string;
-    allocations: { budgetId: bigint; amount: string }[];
-    version: number;
-  }
+  body: { name: string; accountType?: AccountType; version: number }
 ) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const acc = await accountRepo.getAccountForUser(client, userId, accountId);
-    if (!acc) throw new HttpError(404, "Account not found");
-    if (acc.version !== body.version) throw new HttpError(409, "Version conflict");
-
-    const oldAllocs = await allocationRepo.listAllocationsForAccounts(client, [accountId]);
-    const remainingOld = new Map(
-      oldAllocs.map((o) => [o.budget_id.toString(), o.amount])
-    );
-
-    const updated = await accountRepo.updateAccountBalance(
-      client,
-      userId,
-      accountId,
-      body.totalBalance,
-      body.version,
-      body.name
-    );
-    if (!updated) throw new HttpError(409, "Update failed");
-
-    for (const row of body.allocations) {
-      const b = await budgetRepo.getBudgetForUser(client, userId, row.budgetId);
-      if (!b) throw new HttpError(404, "Budget not found");
-      const key = row.budgetId.toString();
-      await allocationRepo.upsertAllocation(
-        client,
-        accountId,
-        row.budgetId,
-        row.amount
-      );
-      remainingOld.delete(key);
-    }
-
-    for (const [budgetIdStr] of remainingOld.entries()) {
-      await allocationRepo.deleteAllocation(client, accountId, BigInt(budgetIdStr));
-    }
-
-    await client.query("COMMIT");
-    return serializeAccount(updated);
-  } catch (e) {
-    await client.query("ROLLBACK");
-    throw e;
-  } finally {
-    client.release();
-  }
+  const acc = await accountRepo.getAccountForUser(pool, userId, accountId);
+  if (!acc) throw new HttpError(404, "Account not found");
+  const updated = await accountRepo.updateAccountDetails(
+    pool, userId, accountId, body.name, body.accountType ?? null, body.version
+  );
+  if (!updated) throw new HttpError(409, "Version conflict");
+  return serializeAccount(updated);
 }

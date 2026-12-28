@@ -45,7 +45,7 @@ type Filters = { accountIds?: bigint[]; budgetId?: bigint | null; categoryIds?: 
 async function main(): Promise<void> {
   const user = (await userRepo.createUser(pool, OWNER_EMAIL)).id;
   const other = (await userRepo.createUser(pool, OTHER_EMAIL)).id;
-  const account = (await accountRepo.insertAccount(pool, user, "Test Account", "10000")).id;
+  const account = (await accountRepo.insertAccount(pool, user, "Test Account", "10000", "cash")).id;
 
   const range = { from: new Date(startOfDayIso("2026-01-01")), to: new Date(startOfDayIso("2026-01-31")) };
 
@@ -139,7 +139,7 @@ async function main(): Promise<void> {
 
   // ───────────────────────────────────────────────────────────────────────
   console.log("\n3. Account filter, on both lists");
-  const second = (await accountRepo.insertAccount(pool, user, "Second Account", "10000")).id;
+  const second = (await accountRepo.insertAccount(pool, user, "Second Account", "10000", "cash")).id;
   for (const [amount, budget, category] of [["7.00", home.id, home.rent], ["8.00", trip.id, trip.food]] as const) {
     const d = await createDraft(user, second, "debit", amount, null, "2026-01-21");
     await settleDrafts(user, [d.id], "expense", budget, category, "2026-01-31");
