@@ -196,6 +196,15 @@ void main() {
       expect(find.byType(HomeIssuesBar), findsNothing);
     });
 
+    testWidgets('the Banking / Investments switch fits on a narrow screen', (tester) async {
+      tester.view.physicalSize = const Size(280, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _Server().open(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Investments').hitTestable(), findsOneWidget);
+    });
+
     testWidgets('swipes between messages, on both tabs, and leaves the tab alone', (tester) async {
       final s = _Server()
         ..draftCount = 60

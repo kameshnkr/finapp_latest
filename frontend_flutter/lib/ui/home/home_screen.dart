@@ -88,28 +88,32 @@ class _GlobalSwitcher extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withAlpha(180),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _SwitcherPill(
-            icon: Icons.account_balance_rounded,
-            label: 'Banking',
-            active: isBanking,
-            onTap: () => onChanged(true),
-          ),
-          _SwitcherPill(
-            icon: Icons.bar_chart_rounded,
-            label: 'Investments',
-            active: !isBanking,
-            onTap: () => onChanged(false),
-          ),
-        ],
+    // Shrinks to fit on narrow screens or with large text.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Container(
+        height: 40,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withAlpha(180),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SwitcherPill(
+              icon: Icons.account_balance_rounded,
+              label: 'Banking',
+              active: isBanking,
+              onTap: () => onChanged(true),
+            ),
+            _SwitcherPill(
+              icon: Icons.bar_chart_rounded,
+              label: 'Investments',
+              active: !isBanking,
+              onTap: () => onChanged(false),
+            ),
+          ],
+        ),
       ),
     );
   }
