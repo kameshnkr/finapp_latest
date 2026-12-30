@@ -125,8 +125,10 @@ class _CalculateAmountSheetState extends State<_CalculateAmountSheet> {
                 ?.copyWith(fontWeight: FontWeight.w700),
             decoration: InputDecoration(
               prefixText: '₹ ',
+              prefixStyle: theme.textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w700),
               hintText: '0',
-              hintStyle: TextStyle(color: cs.outlineVariant),
+              hintStyle: TextStyle(color: cs.outline),
             ),
             onChanged: (_) => setState(() {}),
           ),

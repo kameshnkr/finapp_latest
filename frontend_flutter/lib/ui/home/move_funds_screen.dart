@@ -123,7 +123,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
       (_from != null ? [_from!] : _funds).any((f) => f.paise >= _negative);
 
   /// What to do when From has less than what is needed.
-  String? get _needMoreNote {
+  TextSpan? get _needMoreNote {
     final needed = _isShort ? _amount : (_canCover ? 0 : _negative);
     if (needed == 0) return null;
     final others = _funds.where(
@@ -131,8 +131,20 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
     );
     if (others.isEmpty) return null;
     return _from != null && others.any((f) => f.paise >= needed)
-        ? 'Need more? Choose another From budget, or make multiple transfers.'
-        : 'Need more? Make multiple transfers from different budgets.';
+        ? const TextSpan(
+            text: 'Need more? Choose another ',
+            children: [
+              // Bold, as it names the field above
+              TextSpan(
+                text: 'From',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              TextSpan(text: ' budget, or make multiple transfers.'),
+            ],
+          )
+        : const TextSpan(
+            text: 'Need more? Make multiple transfers from different budgets.',
+          );
   }
 
   /// Swapping would make To the giver, which needs something to give.
@@ -348,6 +360,11 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
   Widget _buildAmount(ThemeData theme, ColorScheme cs) {
     final available = _from?.paise ?? 0;
     final note = _needMoreNote;
+    final amountStyle = theme.textTheme.titleLarge?.copyWith(
+      fontWeight: FontWeight.w700,
+    );
+    // Blue like an unpicked budget: this is what is left to fill in.
+    final isNext = _from != null && _to != null && _amount == 0;
 
     Widget fill(String label, int paise) => TextButton(
       onPressed: _saving ? null : () => setState(() => _setAmount(paise)),
@@ -364,7 +381,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
         Text(
           'Amount',
           style: theme.textTheme.titleSmall?.copyWith(
-            color: cs.onSurface,
+            color: cs.onSurfaceVariant,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -382,13 +399,18 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                   decimal: true,
                 ),
                 inputFormatters: [amountInputFormatter],
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: amountStyle,
                 decoration: InputDecoration(
                   prefixText: '₹ ',
+                  prefixStyle: amountStyle,
                   hintText: '0',
-                  hintStyle: TextStyle(color: cs.outlineVariant),
+                  hintStyle: TextStyle(color: cs.outline),
+                  enabledBorder: isNext
+                      ? OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(AppRadii.sm),
+                          borderSide: BorderSide(color: cs.primary, width: 1.5),
+                        )
+                      : null,
                   // Keeps the ₹ visible while empty
                   floatingLabelBehavior: FloatingLabelBehavior.always,
                 ),
@@ -425,7 +447,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
         if (note != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-            child: Text(
+            child: Text.rich(
               note,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: cs.onSurfaceVariant,
@@ -569,7 +591,7 @@ class _FundField extends StatelessWidget {
         Text(
           label,
           style: theme.textTheme.titleSmall?.copyWith(
-            color: cs.onSurface,
+            color: cs.onSurfaceVariant,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -612,24 +634,27 @@ class _FundField extends StatelessWidget {
             ),
           ),
         ),
-        if (fund != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 12, top: 4),
-            child: Text.rich(
-              TextSpan(
-                children: [
+        // Always there, so that nothing moves once a budget is picked
+        Padding(
+          padding: const EdgeInsets.only(left: 12, top: 4),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                if (fund == null)
+                  const TextSpan(text: ' ')
+                else
                   amount(fund.paise),
-                  if (after != null) ...[
-                    const TextSpan(text: ' \u2192 '),
-                    amount(after, weight: FontWeight.w700),
-                  ],
+                if (after != null) ...[
+                  const TextSpan(text: ' \u2192 '),
+                  amount(after, weight: FontWeight.w700),
                 ],
-              ),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
+              ],
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
             ),
           ),
+        ),
       ],
     );
   }

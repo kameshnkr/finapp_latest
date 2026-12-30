@@ -184,6 +184,14 @@ void main() {
     });
   });
 
+  testWidgets('nothing moves on the screen when a budget is picked', (tester) async {
+    await _Server('700', {'Food': '0', 'Fuel': '700'}).openFor(tester, 'Food');
+    double y(Finder f) => tester.getTopLeft(f).dy;
+    final before = [y(find.text('Swap')), y(_side('to')), y(find.text('Amount'))];
+    await _pick(tester, 'from', 'Fuel');
+    expect([y(find.text('Swap')), y(_side('to')), y(find.text('Amount'))], before);
+  });
+
   testWidgets('moves into Unallocated', (tester) async {
     final s = _Server('1000', {'Food': '-50', 'Fuel': '1612.49'});
     await s.openFor(tester, 'Unallocated');
