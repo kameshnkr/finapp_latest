@@ -43,30 +43,35 @@ class BudgetTab extends StatelessWidget {
           child: Row(
             children: [
               // Compact unallocated info
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.inbox_outlined,
-                      size: 13, color: cs.onSurfaceVariant),
-                  const SizedBox(width: 5),
-                  Text(
-                    'Unallocated',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                      fontWeight: FontWeight.w500,
-                    ),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.inbox_outlined,
+                          size: 13, color: cs.onSurfaceVariant),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Unallocated',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        compactAmount(totalUnallocated),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: availableColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    compactAmount(totalUnallocated),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: availableColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+                ),
               ),
-              const Spacer(),
               TextButton.icon(
                 onPressed: () => showCreateBudgetSheet(context),
                 icon: const Icon(Icons.add, size: 16),
@@ -204,13 +209,19 @@ class _BudgetCard extends StatelessWidget {
                           color: dividerColor,
                         ),
                         const SizedBox(width: 14),
-                        _StatColumn(
-                          label: 'Funds Available',
-                          value: compactAmount(available),
-                          valueColor: availableColor,
-                          bold: true,
-                          subtitle: acctLabel,
-                          icon: Icons.account_balance_wallet_outlined,
+                        // Shrinks on narrow screens rather than being cut off
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _StatColumn(
+                              label: 'Funds Available',
+                              value: compactAmount(available),
+                              valueColor: availableColor,
+                              bold: true,
+                              subtitle: acctLabel,
+                              icon: Icons.account_balance_wallet_outlined,
+                            ),
+                          ),
                         ),
                       ],
                     ),
