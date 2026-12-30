@@ -9,6 +9,7 @@ import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'account_edit_sheet.dart';
 import 'budget_editor_sheet.dart';
+import 'move_funds_screen.dart';
 
 class AccountsTab extends StatefulWidget {
   const AccountsTab({super.key, required this.accountToShow});
@@ -132,13 +133,8 @@ class _AccountCard extends StatelessWidget {
     final a = account;
     final balance = double.tryParse(a.totalBalance) ?? 0;
 
-    double totalAllocated = 0;
-    for (final x in a.allocations) {
-      totalAllocated += double.tryParse(x.amount) ?? 0;
-    }
-    final unallocated = balance - totalAllocated;
-    final unallocatedColor =
-        unallocated < 0 ? AppColors.loss : cs.onSurfaceVariant;
+    final unallocated = a.allocations
+        .fold(toPaise(a.totalBalance), (left, x) => left - toPaise(x.amount));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -197,61 +193,23 @@ class _AccountCard extends StatelessWidget {
               ],
             ),
 
-            // ── Secondary line: Allocated · Unallocated ───────────────────
-            // Mirrors "Planned · Spent" in budget cards
+            // ── Where the balance is: Unallocated, then the budgets ───────
             if (a.allocations.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  _SecondaryChip(
-                    label: 'Allocated',
-                    value: compactAmount(totalAllocated),
-                    color: cs.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 16),
-                  _SecondaryChip(
-                    label: 'Unallocated',
-                    value: compactAmount(unallocated),
-                    color: unallocatedColor,
-                  ),
-                ],
-              ),
               const SizedBox(height: 12),
               Divider(height: 1, color: cs.outlineVariant),
-              const SizedBox(height: 10),
-
-              // ── Per-budget allocation list ─────────────────────────────
-              ...a.allocations.map((x) {
-                final amt = double.tryParse(x.amount) ?? 0;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        margin: const EdgeInsets.only(right: 8, top: 1),
-                        decoration: BoxDecoration(
-                          color: cs.onSurfaceVariant.withAlpha(140),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(x.budgetName,
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.onSurfaceVariant)),
-                      ),
-                      Text(
-                        compactAmount(amt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: amt < 0 ? AppColors.loss : cs.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
+              const SizedBox(height: 4),
+              _FundRow(
+                name: 'Unallocated',
+                amount: unallocated / 100,
+                isBudget: false,
+                onTap: () => showMoveFunds(context, a, null),
+              ),
+              for (final x in a.allocations)
+                _FundRow(
+                  name: x.budgetName,
+                  amount: double.tryParse(x.amount) ?? 0,
+                  onTap: () => showMoveFunds(context, a, x.budgetId),
+                ),
             ],
           ],
         ),
@@ -291,33 +249,70 @@ class _TypeBadge extends StatelessWidget {
   }
 }
 
-class _SecondaryChip extends StatelessWidget {
-  const _SecondaryChip({
-    required this.label,
-    required this.value,
-    required this.color,
+/// One part of the balance. Opens Move Funds.
+class _FundRow extends StatelessWidget {
+  const _FundRow({
+    required this.name,
+    required this.amount,
+    required this.onTap,
+    this.isBudget = true,
   });
 
-  final String label;
-  final String value;
-  final Color color;
+  final String name;
+  final double amount;
+  final VoidCallback onTap;
+
+  /// The unallocated money has a hollow dot instead of a filled one.
+  final bool isBudget;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('$label ',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: cs.onSurfaceVariant)),
-        Text(value,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w600,
-            )),
-      ],
+    final dotColor = cs.onSurfaceVariant.withAlpha(140);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadii.sm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              width: isBudget ? 6 : 8,
+              height: isBudget ? 6 : 8,
+              margin: EdgeInsets.only(
+                left: isBudget ? 1 : 0,
+                right: isBudget ? 8 : 7,
+                top: 1,
+              ),
+              decoration: BoxDecoration(
+                color: isBudget ? dotColor : null,
+                border: isBudget
+                    ? null
+                    : Border.all(color: cs.primary, width: 1.5),
+                shape: BoxShape.circle,
+              ),
+            ),
+            Expanded(
+              child: Text(
+                name,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: isBudget ? cs.onSurfaceVariant : cs.onSurface,
+                  fontWeight: isBudget ? null : FontWeight.w600,
+                ),
+              ),
+            ),
+            Text(
+              compactAmount(amount),
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: amount < 0 ? AppColors.loss : cs.onSurface,
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 16, color: dotColor),
+          ],
+        ),
+      ),
     );
   }
 }

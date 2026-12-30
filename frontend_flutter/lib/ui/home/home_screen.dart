@@ -10,11 +10,10 @@ import '../widgets/date_filter_bar.dart';
 import '../widgets/coming_soon_placeholder.dart';
 import '../widgets/profile_view.dart';
 import 'budget_tab.dart';
-import 'account_edit_sheet.dart';
 import 'accounts_tab.dart';
-import 'budget_reallocation_sheet.dart';
 import 'home_issues.dart';
 import 'home_issues_bar.dart';
+import 'move_funds_screen.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // HomeScreen — shell: owns ONLY the Banking/Investments global toggle and
@@ -283,9 +282,8 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
       case HomeIssueAction.settleDraftsFirst:
         _openDrafts();
       case HomeIssueAction.moveFunds:
-        showBudgetReallocationSheet(context, issue.account!, issue.budgetId!);
       case HomeIssueAction.fixBudgets:
-        showEditAccountSheet(context, issue.account!.id);
+        showMoveFunds(context, issue.account!, issue.budgetId);
       case HomeIssueAction.addTransaction:
       case HomeIssueAction.uploadStatement:
         Navigator.of(context).push<void>(

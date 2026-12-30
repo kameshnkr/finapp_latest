@@ -83,8 +83,17 @@ async function main(): Promise<void> {
   console.log("\nA budget as the target, as before");
   check("raised from Unallocated and a budget", await move("1000", ["500", "400"], food.id, "650", [[fuel.id, "50"]], { fromUnallocated: "100" }), [650, 350, 2]);
   check("lowered into Unallocated and a budget", await move("1000", ["500", "400"], food.id, "300", [[fuel.id, "50"]], { fromUnallocated: "150" }), [300, 450, 2]);
+  check("a negative budget covered in part", await move("1000", ["-500", "1500"], food.id, "-300", [[fuel.id, "200"]]), [-300, 1300, 2]);
   check("not more than Unallocated has", await move("1000", ["500", "400"], food.id, "700", [], { fromUnallocated: "200" }), 400);
   check("not from itself", await move("1000", ["500", "400"], food.id, "600", [[food.id, "100"]]), 400);
+
+  console.log("\nOrder of the budgets");
+  const ordered = await accountRepo.insertAccount(pool, user.id, "Ordered", "1000");
+  await allocationRepo.upsertAllocation(pool, ordered.id, fuel.id, "0");
+  await allocationRepo.upsertAllocation(pool, ordered.id, food.id, "0");
+  await allocationRepo.upsertAllocation(pool, ordered.id, food.id, "10");
+  const rows = await allocationRepo.listAllocationsForAccounts(pool, [ordered.id]);
+  check("oldest first, also after a change", rows.map((r) => r.budget_id === food.id), [true, false]);
 
   console.log("\nRenaming");
   const acc = await accountRepo.insertAccount(pool, user.id, "Old", "1000");

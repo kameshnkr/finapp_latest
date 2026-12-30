@@ -15,6 +15,24 @@ String compactAmount(double v) {
   return '$sign${abs.toStringAsFixed(2)}';
 }
 
+/// Whole paise, so sums of amounts can be compared exactly.
+int toPaise(String amount) => ((double.tryParse(amount) ?? 0) * 100).round();
+
+/// The full amount with Indian grouping, e.g. "-₹1,97,900.50". For screens
+/// where [compactAmount] would hide a small change.
+String exactRupees(int paise) {
+  final abs = paise.abs();
+  final digits = (abs ~/ 100).toString();
+  final split = digits.length > 3 ? digits.length - 3 : 0;
+  final head = digits
+      .substring(0, split)
+      .replaceAllMapped(RegExp(r'\B(?=(\d{2})+$)'), (_) => ',');
+  final fraction = abs % 100;
+  return '${paise < 0 ? '-' : ''}₹'
+      '${head.isEmpty ? '' : '$head,'}${digits.substring(split)}'
+      '${fraction == 0 ? '' : '.${fraction.toString().padLeft(2, '0')}'}';
+}
+
 /// Truncates [val] to 2 decimal places and strips trailing zeros.
 String _fmt(double val) {
   // The tiny allowance undoes float error: 2.3 * 100 is 229.99999999999997.
