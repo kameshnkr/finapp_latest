@@ -275,7 +275,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     );
   }
 
-  void _showAccount(String id) {
+  void _showAccount(String? id) {
     _accountToShow.value = id;
     _homeSubTab.animateTo(1);
   }
@@ -321,7 +321,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
                 child: TabBarView(
                   controller: _homeSubTab,
                   children: [
-                    const BudgetTab(),
+                    BudgetTab(onShowAccount: _showAccount),
                     AccountsTab(accountToShow: _accountToShow),
                   ],
                 ),

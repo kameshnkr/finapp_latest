@@ -7,6 +7,7 @@ import '../../data/models/models.dart';
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import 'budget_accounts_sheet.dart';
 import 'budget_stats.dart';
 import 'category_transactions.dart';
 import 'new_period_dialog.dart';
@@ -69,6 +70,7 @@ class BudgetDetailScreen extends StatelessWidget {
           // ── Summary card — mirrors list card layout ─────────────────────
           _BudgetSummaryCard(
             budget: b,
+            accountCount: accountSharesOf(b.id, app.accounts).length,
             planned: planned,
             spent: spent,
             available: available,
@@ -226,6 +228,7 @@ class _DeletedCategoriesNote extends StatelessWidget {
 class _BudgetSummaryCard extends StatefulWidget {
   const _BudgetSummaryCard({
     required this.budget,
+    required this.accountCount,
     required this.planned,
     required this.spent,
     required this.available,
@@ -236,6 +239,9 @@ class _BudgetSummaryCard extends StatefulWidget {
   });
 
   final BudgetDto budget;
+
+  /// How many accounts hold money for it.
+  final int accountCount;
   final double planned;
   final double spent;
   final double available;
@@ -267,9 +273,7 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
     final barColor = AppColors.loss.withAlpha(200);
     final dividerColor = cs.outlineVariant.withAlpha(80);
 
-    final acctLabel = widget.budget.allocationCount == 0
-        ? null
-        : '${widget.budget.allocationCount} account${widget.budget.allocationCount == 1 ? '' : 's'}';
+    final acctLabel = accountCountLabel(widget.accountCount);
 
     final hasCategories = widget.budget.categories.isNotEmpty;
 

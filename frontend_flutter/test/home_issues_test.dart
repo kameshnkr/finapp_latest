@@ -391,6 +391,33 @@ void main() {
       expect(find.text('Select Account'), findsOneWidget);
     });
 
+    testWidgets('Add Draft fits a short screen, where the accounts scroll', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _Server()
+        ..accounts = [
+          for (var i = 1; i <= 6; i++) _json('Cash $i', '50', {}, type: 'cash'),
+          _json('HDFC', '100', {}),
+        ];
+      await s.open(tester);
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('3'));
+      await tester.pump();
+      await tester.tap(find.text('Credited'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('Cash 6').hitTestable(), findsNothing);
+      await tester.ensureVisible(find.text('Cash 6'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cash 6'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add a note'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('notices drafts added elsewhere, reloading only then', (tester) async {
       final s = _Server();
       await s.open(tester);

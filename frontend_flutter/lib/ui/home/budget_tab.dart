@@ -5,11 +5,15 @@ import '../../core/app_theme.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import 'budget_accounts_sheet.dart';
 import 'budget_detail_screen.dart';
 import 'budget_editor_sheet.dart';
 
 class BudgetTab extends StatelessWidget {
-  const BudgetTab({super.key});
+  const BudgetTab({super.key, required this.onShowAccount});
+
+  /// Opens the Accounts tab, at the given account if there is one.
+  final void Function(String? accountId) onShowAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -96,7 +100,11 @@ class BudgetTab extends StatelessWidget {
               : ListView.builder(
                   padding: AppInsets.screen,
                   itemCount: budgets.length,
-                  itemBuilder: (context, i) => _BudgetCard(budget: budgets[i]),
+                  itemBuilder: (context, i) => _BudgetCard(
+                    budget: budgets[i],
+                    shares: accountSharesOf(budgets[i].id, accounts),
+                    onShowAccount: onShowAccount,
+                  ),
                 ),
         ),
       ],
@@ -107,9 +115,15 @@ class BudgetTab extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _BudgetCard extends StatelessWidget {
-  const _BudgetCard({required this.budget});
+  const _BudgetCard({
+    required this.budget,
+    required this.shares,
+    required this.onShowAccount,
+  });
 
   final BudgetDto budget;
+  final List<AccountShare> shares;
+  final void Function(String? accountId) onShowAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -133,9 +147,7 @@ class _BudgetCard extends StatelessWidget {
     final barColor = AppColors.loss.withAlpha(200);
     final dividerColor = cs.outlineVariant.withAlpha(80);
 
-    final acctLabel = b.allocationCount == 0
-        ? null
-        : '${b.allocationCount} account${b.allocationCount == 1 ? '' : 's'}';
+    final accountsLabel = accountCountLabel(shares.length);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -154,13 +166,26 @@ class _BudgetCard extends StatelessWidget {
               // ── Name row ──────────────────────────────────────────────
               Row(
                 children: [
+                  // The same icon as budgets have in Move Funds
+                  Icon(Icons.account_balance_wallet_outlined,
+                      size: 18, color: cs.onSurfaceVariant),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(b.name,
                         style: theme.textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600)),
                   ),
-                  Icon(Icons.chevron_right_rounded,
-                      size: 20, color: cs.onSurfaceVariant),
+                  // Blue, as opening the budget is the main action
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: cs.primary.withAlpha(20),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.chevron_right_rounded,
+                        size: 20, color: cs.primary),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -218,8 +243,13 @@ class _BudgetCard extends StatelessWidget {
                               value: compactAmount(available),
                               valueColor: availableColor,
                               bold: true,
-                              subtitle: acctLabel,
-                              icon: Icons.account_balance_wallet_outlined,
+                              subtitle: accountsLabel,
+                              onTap: () => showBudgetAccountsSheet(
+                                context,
+                                budgetName: b.name,
+                                shares: shares,
+                                onShowAccount: onShowAccount,
+                              ),
                             ),
                           ),
                         ),
@@ -294,7 +324,7 @@ class _StatColumn extends StatelessWidget {
     required this.valueColor,
     this.bold = false,
     this.subtitle,
-    this.icon,
+    required this.onTap,
   });
 
   final String label;
@@ -302,50 +332,66 @@ class _StatColumn extends StatelessWidget {
   final Color valueColor;
   final bool bold;
   final String? subtitle;
-  final IconData? icon;
+
+  /// With a subtitle, it and the value are a button.
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final valueText = Text(
+      value,
+      style: theme.textTheme.titleMedium?.copyWith(
+        color: valueColor,
+        fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 11, color: cs.onSurfaceVariant),
-              const SizedBox(width: 3),
-            ],
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall
-                  ?.copyWith(color: cs.onSurfaceVariant, height: 1.2),
-            ),
-          ],
+        Text(
+          label,
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: cs.onSurfaceVariant, height: 1.2),
         ),
         const SizedBox(height: 4),
-        Text(
-          value,
-          style: theme.textTheme.titleMedium?.copyWith(
-            color: valueColor,
-            fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
-        if (subtitle != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            subtitle!,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: cs.onSurfaceVariant.withAlpha(150),
-              fontSize: 9,
+        if (subtitle == null)
+          valueText
+        else
+          Material(
+            // Grey, so that it stays behind opening the budget
+            color: cs.surfaceContainerHighest.withAlpha(110),
+            borderRadius: BorderRadius.circular(AppRadii.sm),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(AppRadii.sm),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 5, 8, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    valueText,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          subtitle!,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontSize: 10,
+                          ),
+                        ),
+                        Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 14, color: cs.onSurfaceVariant),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ],
       ],
     );
   }
