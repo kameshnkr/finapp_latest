@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -12,6 +14,14 @@ import 'budget_picker_sheet.dart';
 import 'calculate_amount_sheet.dart';
 
 const _unallocatedId = 'unallocated';
+
+/// The same as the fields for moving money from Budget Details, but higher with
+/// large text: a budget name can take two lines.
+double _fieldHeight(BuildContext context) =>
+    max(44, MediaQuery.textScalerOf(context).scale(34) + 10);
+
+/// Between From and To.
+const _arrowWidth = 40.0;
 
 /// Moves money between two budgets of one account.
 ///
@@ -47,6 +57,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
   late AccountDto _account = widget.account;
   final _amountCtrl = TextEditingController();
   final _amountFocus = FocusNode();
+  final _formScroll = ScrollController();
   String? _fromId;
   String? _toId;
   bool _saving = false;
@@ -61,6 +72,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
   void dispose() {
     _amountCtrl.dispose();
     _amountFocus.dispose();
+    _formScroll.dispose();
     super.dispose();
   }
 
@@ -160,6 +172,16 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
+  }
+
+  /// What is below the amount depends on it, and has to be seen while typing.
+  void _onAmountChanged() {
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_formScroll.hasClients) {
+        _formScroll.jumpTo(_formScroll.position.maxScrollExtent);
+      }
+    });
   }
 
   void _swap() {
@@ -294,57 +316,36 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
           children: [
             if (_saving) const LinearProgressIndicator(minHeight: 3),
             Expanded(
-              child: SingleChildScrollView(
-                padding: AppInsets.screen,
-                child: Card(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _AccountHeader(account: _account),
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _FundField(
-                              key: const ValueKey('from'),
-                              label: 'From',
-                              fund: _from,
-                              after: showAfter && _from != null
-                                  ? _from!.paise - _amount
-                                  : null,
-                              onTap: _saving ? null : () => _pick(isFrom: true),
-                            ),
-                            _DirectionRow(
-                              onSwap: _canSwap ? () => setState(_swap) : null,
-                            ),
-                            _FundField(
-                              key: const ValueKey('to'),
-                              label: 'To',
-                              fund: _to,
-                              after: showAfter && _to != null
-                                  ? _to!.paise + _amount
-                                  : null,
-                              onTap: _saving
-                                  ? null
-                                  : () => _pick(isFrom: false),
-                            ),
-                            const SizedBox(height: 20),
-                            _buildAmount(theme, cs),
-                          ],
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Card(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Stays in place when the keyboard makes the rest scroll
+                        _AccountHeader(account: _account),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            controller: _formScroll,
+                            padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+                            child: _buildForm(theme, cs, showAfter),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: FilledButton(
                 onPressed: _canMove ? _move : null,
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
+                  minimumSize: const Size.fromHeight(46),
                 ),
                 child: Text(
                   _amount > 0 ? 'Move ${exactRupees(_amount)}' : 'Move Funds',
@@ -357,10 +358,70 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
     );
   }
 
+  Widget _buildForm(ThemeData theme, ColorScheme cs, bool showAfter) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Expanded(child: _Label('From')),
+            const SizedBox(width: _arrowWidth),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Expanded(child: _Label('To')),
+                  _SwapButton(
+                    onPressed: _canSwap ? () => setState(_swap) : null,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _FundField(
+                key: const ValueKey('from'),
+                fund: _from,
+                after: showAfter && _from != null
+                    ? _from!.paise - _amount
+                    : null,
+                onTap: _saving ? null : () => _pick(isFrom: true),
+              ),
+            ),
+            SizedBox(
+              width: _arrowWidth,
+              height: _fieldHeight(context),
+              child: Icon(
+                Icons.arrow_forward_rounded,
+                size: 18,
+                color: cs.primary,
+              ),
+            ),
+            Expanded(
+              child: _FundField(
+                key: const ValueKey('to'),
+                fund: _to,
+                after: showAfter && _to != null ? _to!.paise + _amount : null,
+                onTap: _saving ? null : () => _pick(isFrom: false),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildAmount(theme, cs),
+      ],
+    );
+  }
+
   Widget _buildAmount(ThemeData theme, ColorScheme cs) {
     final available = _from?.paise ?? 0;
     final note = _needMoreNote;
-    final amountStyle = theme.textTheme.titleLarge?.copyWith(
+    final amountStyle = theme.textTheme.titleMedium?.copyWith(
       fontWeight: FontWeight.w700,
     );
     // Blue like an unpicked budget: this is what is left to fill in.
@@ -370,7 +431,11 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
       onPressed: _saving ? null : () => setState(() => _setAmount(paise)),
       style: TextButton.styleFrom(
         visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(0, 36),
+        // Starts where the fields do
+        padding: const EdgeInsets.only(right: 16),
+        textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 13),
       ),
       child: Text('$label ${exactRupees(paise)}'),
     );
@@ -378,14 +443,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Amount',
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: cs.onSurfaceVariant,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 6),
+        const _Label('Amount'),
         Row(
           children: [
             Expanded(
@@ -400,7 +458,19 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                 ),
                 inputFormatters: [amountInputFormatter],
                 style: amountStyle,
+                // On a short screen, scrolls what is below into view as well
+                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
                 decoration: InputDecoration(
+                  isDense: true,
+                  // As high as the budgets on every platform
+                  visualDensity: VisualDensity.standard,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical:
+                        (_fieldHeight(context) -
+                            MediaQuery.textScalerOf(context).scale(24)) /
+                        2,
+                  ),
                   prefixText: '₹ ',
                   prefixStyle: amountStyle,
                   hintText: '0',
@@ -414,12 +484,17 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                   // Keeps the ₹ visible while empty
                   floatingLabelBehavior: FloatingLabelBehavior.always,
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => _onAmountChanged(),
               ),
             ),
             const SizedBox(width: 4),
             TextButton(
               onPressed: _saving ? null : _calculate,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 13),
+              ),
               child: const Text('Calculate'),
             ),
           ],
@@ -430,7 +505,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
           children: [
             if (_isShort)
               Padding(
-                padding: const EdgeInsets.only(left: 8),
+                padding: const EdgeInsets.only(right: 10),
                 child: Text(
                   available > 0
                       ? 'Only ${exactRupees(available)} available'
@@ -446,7 +521,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
         ),
         if (note != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+            padding: const EdgeInsets.only(top: 2),
             child: Text.rich(
               note,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -459,7 +534,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
   }
 }
 
-/// Says which account the money stays in, on top of everything that is in it.
+/// The account the money stays in, on top of everything that is in it.
 class _AccountHeader extends StatelessWidget {
   const _AccountHeader({required this.account});
 
@@ -471,33 +546,27 @@ class _AccountHeader extends StatelessWidget {
     final cs = theme.colorScheme;
     return Container(
       color: cs.primary.withAlpha(20),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
         children: [
           Icon(
             account.isCash
                 ? Icons.payments_outlined
                 : Icons.account_balance_outlined,
+            size: 18,
             color: cs.primary,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Within account',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                Text(
-                  account.name,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+            child: Text(
+              account.name,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontSize: 15,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
@@ -506,48 +575,55 @@ class _AccountHeader extends StatelessWidget {
   }
 }
 
-/// The arrow from From down to To, with Swap kept to the side so that it isn't
-/// taken for the direction.
-class _DirectionRow extends StatelessWidget {
-  const _DirectionRow({required this.onSwap});
+/// What a field is for, above it.
+class _Label extends StatelessWidget {
+  const _Label(this.text);
 
-  final VoidCallback? onSwap;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// In line with the labels, at the end of the fields it swaps.
+class _SwapButton extends StatelessWidget {
+  const _SwapButton({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        // Higher than the labels to be easy to tap, with the text at the bottom
+        minimumSize: const Size(0, 32),
+        alignment: Alignment.bottomRight,
+        padding: const EdgeInsets.only(left: 12, bottom: 2),
+        textStyle: Theme.of(context).textTheme.labelSmall,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+        ),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const Spacer(),
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: cs.primary,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.arrow_downward_rounded,
-              size: 20,
-              color: cs.onPrimary,
-            ),
-          ),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: onSwap,
-                icon: const Icon(Icons.swap_vert_rounded, size: 18),
-                label: const Text('Swap'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: cs.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
+          Icon(Icons.swap_horiz_rounded, size: 14),
+          SizedBox(width: 3),
+          Text('Swap', maxLines: 1),
         ],
       ),
     );
@@ -559,13 +635,11 @@ class _DirectionRow extends StatelessWidget {
 class _FundField extends StatelessWidget {
   const _FundField({
     super.key,
-    required this.label,
     required this.fund,
     required this.after,
     required this.onTap,
   });
 
-  final String label;
   final Fund? fund;
   final int? after;
   final VoidCallback? onTap;
@@ -577,31 +651,31 @@ class _FundField extends StatelessWidget {
     final fund = this.fund;
     final after = this.after;
 
-    TextSpan amount(int paise, {FontWeight? weight}) => TextSpan(
-      text: exactRupees(paise),
-      style: TextStyle(
-        color: paise < 0 ? AppColors.loss : null,
+    final amountStyle = theme.textTheme.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w400,
+      letterSpacing: 0.1,
+    );
+    // Both lines are always there, so that nothing moves once it has an amount
+    Widget label(String text, int? paise) =>
+        Text(paise == null ? ' ' : text, style: amountStyle);
+    Widget amount(int? paise, {FontWeight? weight}) => Text(
+      paise == null ? ' ' : exactRupees(paise),
+      style: amountStyle?.copyWith(
+        color: (paise ?? 0) < 0 ? AppColors.loss : cs.onSurface,
         fontWeight: weight,
       ),
     );
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: cs.onSurfaceVariant,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 6),
         InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(AppRadii.sm),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            height: _fieldHeight(context),
+            padding: const EdgeInsets.only(left: 9, right: 4),
             decoration: BoxDecoration(
               color: fund == null ? cs.primary.withAlpha(14) : null,
               border: Border.all(
@@ -612,47 +686,52 @@ class _FundField extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.account_balance_wallet_outlined,
-                  size: 18,
-                  color: fund == null ? cs.primary : cs.onSurfaceVariant,
-                ),
-                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     fund?.name ?? 'Select',
-                    style: theme.textTheme.bodyLarge?.copyWith(
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      // Smaller for a long name, to show all of it
+                      fontSize: (fund?.name.length ?? 0) > 16 ? 12 : 14,
+                      height: 1.2,
+                      letterSpacing: 0,
                       fontWeight: FontWeight.w600,
                       color: fund == null ? cs.primary : null,
                     ),
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                Icon(Icons.keyboard_arrow_down_rounded, color: cs.primary),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: cs.primary,
+                ),
               ],
             ),
           ),
         ),
-        // Always there, so that nothing moves once a budget is picked
-        Padding(
-          padding: const EdgeInsets.only(left: 12, top: 4),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                if (fund == null)
-                  const TextSpan(text: ' ')
-                else
-                  amount(fund.paise),
-                if (after != null) ...[
-                  const TextSpan(text: ' \u2192 '),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  label('Current:', fund?.paise),
+                  label('After:', after),
+                ],
+              ),
+              const SizedBox(width: 6),
+              // In a column of their own, so that they start at the same place
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  amount(fund?.paise),
                   amount(after, weight: FontWeight.w700),
                 ],
-              ],
-            ),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
+              ),
+            ],
           ),
         ),
       ],

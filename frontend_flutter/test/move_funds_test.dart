@@ -95,12 +95,15 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Finder _side(String key) => find.byKey(ValueKey(key));
 
-/// The texts of one side: label, name, then the amounts if picked.
-List<String> _texts(WidgetTester tester, String key) => tester
-    .widgetList<Text>(find.descendant(of: _side(key), matching: find.byType(Text)))
-    .map((t) => t.data ?? t.textSpan!.toPlainText())
-    .skip(1)
-    .toList();
+/// One side: its name, then "current → after" as far as they are shown.
+List<String> _texts(WidgetTester tester, String key) {
+  final [name, ...amounts] = tester
+      .widgetList<Text>(find.descendant(of: _side(key), matching: find.byType(Text)))
+      .map((t) => t.data ?? t.textSpan!.toPlainText())
+      .where((t) => !const [' ', 'Current:', 'After:'].contains(t))
+      .toList();
+  return [name, if (amounts.isNotEmpty) amounts.join(' → ')];
+}
 
 Future<void> _enter(WidgetTester tester, String amount) async {
   await tester.enterText(find.byType(TextField).last, amount);
@@ -157,11 +160,14 @@ void main() {
   testWidgets('moves from Unallocated, showing the exact result first', (tester) async {
     final s = _Server('200900', {'Food': '3000', 'Fuel': '0'});
     await s.openFor(tester, 'Food');
-    expect(find.text('Within account'), findsOneWidget);
+    expect(find.text('HDFC'), findsOneWidget);
     expect(_button(tester).onPressed, isNull);
     await _enter(tester, '200');
     expect(_texts(tester, 'from'), ['Unallocated', '₹1,97,900 → ₹1,97,700']);
     expect(_texts(tester, 'to'), ['Food', '₹3,000 → ₹3,200']);
+    double x(String text) => tester.getTopLeft(find.text(text)).dx;
+    expect(x('₹1,97,900'), x('₹1,97,700'));
+    expect(x('₹3,000'), x('₹3,200'));
     await _move(tester, 'Move ₹200');
     expect(s.sent.single, {
       'targetBudgetId': 'Food', 'targetNewAmount': '3200.00',
@@ -190,6 +196,74 @@ void main() {
     final before = [y(find.text('Swap')), y(_side('to')), y(find.text('Amount'))];
     await _pick(tester, 'from', 'Fuel');
     expect([y(find.text('Swap')), y(_side('to')), y(find.text('Amount'))], before);
+    await _enter(tester, '200');
+    expect(_texts(tester, 'to').last, '₹0 → ₹200');
+    expect([y(find.text('Swap')), y(_side('to')), y(find.text('Amount'))], before);
+  });
+
+  testWidgets('From and To are side by side, also with large text', (tester) async {
+    await _Server('1000', {'Home Renovation Budget': '300'}).openFor(tester, 'Home Renovation Budget');
+    tester.view.physicalSize = const Size(360, 800);
+    for (final scale in [0.5, 0.8]) { // the test font is about twice as wide
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpAndSettle();
+      final from = tester.getRect(_side('from')), to = tester.getRect(_side('to'));
+      expect(from.top, to.top);
+      expect(from.width, to.width);
+      expect(from.right, lessThan(to.left));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('with the keyboard open on a short screen, the account and the note stay visible', (tester) async {
+    // Negative as well, for everything there can be below the amount
+    final s = _Server('1950', {'Food': '-50', 'Fuel': '1500'});
+    await s.openFor(tester, 'Food');
+    tester.view.physicalSize = const Size(360, 520);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+    await tester.pumpAndSettle();
+    await _enter(tester, '900');
+    for (final text in ['HDFC', 'Only ₹500 available', 'Move ₹900']) {
+      expect(find.text(text).hitTestable(), findsOneWidget, reason: text);
+    }
+    expect(find.textContaining('Need more?').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('a card with many budgets', () {
+    List<String> shown(WidgetTester tester) => [
+          for (final t in tester.widgetList<Text>(find.textContaining(RegExp(r'^B\d$')))) t.data!,
+        ];
+
+    testWidgets('shows 4, and the rest on View more', (tester) async {
+      await _Server('1000', {'B1': '0', 'B2': '10', 'B3': '0', 'B4': '10', 'B5': '10', 'B6': '-5'})
+          .open(tester, AccountsTab(accountToShow: ValueNotifier(null)));
+      // The negative one and those with money, in their usual order
+      expect(shown(tester), ['B2', 'B4', 'B5', 'B6']);
+      expect(find.text('Unallocated'), findsOneWidget);
+      await _tap(tester, find.text('View 2 more'));
+      expect(shown(tester), ['B1', 'B2', 'B3', 'B4', 'B5', 'B6']);
+      await _tap(tester, find.text('View less'));
+      expect(shown(tester), hasLength(4));
+    });
+
+    testWidgets('is open when it was gone to', (tester) async {
+      final show = ValueNotifier<String?>(null);
+      await _Server('1000', {for (var i = 1; i < 7; i++) 'B$i': '10'})
+          .open(tester, AccountsTab(accountToShow: show));
+      expect(shown(tester), hasLength(4));
+      show.value = 'A';
+      await tester.pump(); // the highlight, before it goes away
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+      expect(shown(tester), hasLength(6));
+    });
+
+    testWidgets('has no View more with only 4', (tester) async {
+      await _Server('1000', {for (var i = 1; i < 5; i++) 'B$i': '0'})
+          .open(tester, AccountsTab(accountToShow: ValueNotifier(null)));
+      expect(shown(tester), hasLength(4));
+      expect(find.textContaining('View'), findsNothing);
+    });
   });
 
   testWidgets('moves into Unallocated', (tester) async {
