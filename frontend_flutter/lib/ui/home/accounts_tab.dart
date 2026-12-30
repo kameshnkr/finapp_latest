@@ -116,7 +116,21 @@ class _AccountsTabState extends State<AccountsTab> {
   }
 }
 
-class _AccountCard extends StatelessWidget {
+/// How many budgets a card shows before "View more".
+const _maxBudgets = 4;
+
+/// The budgets to show when not all fit: negative ones first, then those with
+/// money. They stay in their usual order.
+List<AllocationDto> _mainBudgets(List<AllocationDto> all) {
+  final main = {
+    ...all.where((x) => toPaise(x.amount) < 0),
+    ...all.where((x) => toPaise(x.amount) > 0),
+    ...all,
+  }.take(_maxBudgets).toSet();
+  return all.where(main.contains).toList();
+}
+
+class _AccountCard extends StatefulWidget {
   const _AccountCard({
     super.key,
     required this.account,
@@ -127,10 +141,25 @@ class _AccountCard extends StatelessWidget {
   final bool highlighted;
 
   @override
+  State<_AccountCard> createState() => _AccountCardState();
+}
+
+class _AccountCardState extends State<_AccountCard> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(_AccountCard old) {
+    super.didUpdateWidget(old);
+    // Opened from a message or a budget, which may be one of the hidden ones.
+    if (widget.highlighted && !old.highlighted) _expanded = true;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final a = account;
+    final a = widget.account;
+    final budgets = _expanded ? a.allocations : _mainBudgets(a.allocations);
     final balance = double.tryParse(a.totalBalance) ?? 0;
 
     final unallocated = a.allocations
@@ -140,7 +169,7 @@ class _AccountCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadii.md),
-        side: highlighted
+        side: widget.highlighted
             ? BorderSide(color: cs.primary, width: 2)
             : const BorderSide(color: AppColors.cardBorder),
       ),
@@ -209,13 +238,59 @@ class _AccountCard extends StatelessWidget {
                 isBudget: false,
                 onTap: () => showMoveFunds(context, a, null),
               ),
-              for (final x in a.allocations)
+              for (final x in budgets)
                 _FundRow(
                   name: x.budgetName,
                   amount: double.tryParse(x.amount) ?? 0,
                   onTap: () => showMoveFunds(context, a, x.budgetId),
                 ),
+              if (a.allocations.length > _maxBudgets)
+                _ViewMore(
+                  hidden: a.allocations.length - budgets.length,
+                  onTap: () => setState(() => _expanded = !_expanded),
+                ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows the [hidden] budgets of a card, or with none hidden, fewer again.
+class _ViewMore extends StatelessWidget {
+  const _ViewMore({required this.hidden, required this.onTap});
+
+  final int hidden;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.primary;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadii.sm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              hidden > 0 ? 'View $hidden more' : 'View less',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              hidden > 0
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_up_rounded,
+              size: 16,
+              color: color,
+            ),
           ],
         ),
       ),

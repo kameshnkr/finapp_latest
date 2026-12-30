@@ -250,47 +250,56 @@ class _AddDraftPageState extends State<AddDraftPage> {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppNumpad(
-              onKey: (k) {
-                setState(() {
-                  if (_amount.contains('.') && k == '.') return;
-                  _amount += k;
-                });
-              },
-              onBackspace: () => setState(() {
-                if (_amount.isNotEmpty) {
-                  _amount = _amount.substring(0, _amount.length - 1);
-                }
-              }),
-            ),
-            const SizedBox(height: 10),
-            // Debit / Credit — full-width, color-filled
-            Row(
-              children: [
-                Expanded(
-                  child: _DirectionButton(
-                    label: 'Credited',
-                    icon: Icons.arrow_downward_rounded,
-                    enabled: hasDigits,
-                    textColor: AppColors.gain,
-                    fillColor: AppColors.gain.withAlpha(20),
-                    borderColor: AppColors.gain.withAlpha(80),
-                    onPressed: () => _pickDirection('credit'),
-                  ),
+            Flexible(
+              child: _ShrinkToFit(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppNumpad(
+                      onKey: (k) {
+                        setState(() {
+                          if (_amount.contains('.') && k == '.') return;
+                          _amount += k;
+                        });
+                      },
+                      onBackspace: () => setState(() {
+                        if (_amount.isNotEmpty) {
+                          _amount = _amount.substring(0, _amount.length - 1);
+                        }
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    // Debit / Credit — full-width, color-filled
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DirectionButton(
+                            label: 'Credited',
+                            icon: Icons.arrow_downward_rounded,
+                            enabled: hasDigits,
+                            textColor: AppColors.gain,
+                            fillColor: AppColors.gain.withAlpha(20),
+                            borderColor: AppColors.gain.withAlpha(80),
+                            onPressed: () => _pickDirection('credit'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _DirectionButton(
+                            label: 'Debited',
+                            icon: Icons.arrow_upward_rounded,
+                            enabled: hasDigits,
+                            textColor: Colors.red.shade700,
+                            fillColor: Colors.red.shade50,
+                            borderColor: Colors.red.shade200,
+                            onPressed: () => _pickDirection('debit'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _DirectionButton(
-                    label: 'Debited',
-                    icon: Icons.arrow_upward_rounded,
-                    enabled: hasDigits,
-                    textColor: Colors.red.shade700,
-                    fillColor: Colors.red.shade50,
-                    borderColor: Colors.red.shade200,
-                    onPressed: () => _pickDirection('debit'),
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         );
@@ -343,19 +352,37 @@ class _AddDraftPageState extends State<AddDraftPage> {
                       fontWeight: FontWeight.w600)),
             ),
             const SizedBox(height: 8),
-            AppTextpad(
-              onChar: (c) => setState(() => _note += c),
-              onBackspace: () => setState(() {
-                if (_note.isNotEmpty) {
-                  _note = _note.substring(0, _note.length - 1);
-                }
-              }),
-              onGo: _submit,
+            Flexible(
+              child: _ShrinkToFit(
+                child: AppTextpad(
+                  onChar: (c) => setState(() => _note += c),
+                  onBackspace: () => setState(() {
+                    if (_note.isNotEmpty) {
+                      _note = _note.substring(0, _note.length - 1);
+                    }
+                  }),
+                  onGo: _submit,
+                ),
+              ),
             ),
           ],
         );
     }
   }
+}
+
+/// Makes the keys a little smaller when a short screen has no room for them.
+class _ShrinkToFit extends StatelessWidget {
+  const _ShrinkToFit({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(width: box.maxWidth, child: child),
+        ),
+      );
 }
 
 // ── Shown instead of the numpad when every account is a bank account ──────────
