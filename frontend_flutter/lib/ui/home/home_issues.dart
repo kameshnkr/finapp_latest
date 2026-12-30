@@ -92,7 +92,7 @@ typedef _Negative = ({
 });
 
 List<_Negative> _negativesOf(AccountDto account) {
-  final balance = _paise(account.totalBalance);
+  final balance = toPaise(account.totalBalance);
   if (balance < 0) {
     // Its budgets can't be fixed by moving funds until this is, so they are
     // left out.
@@ -118,7 +118,7 @@ List<_Negative> _negativesOf(AccountDto account) {
   }
 
   final unallocated =
-      account.allocations.fold(balance, (left, a) => left - _paise(a.amount));
+      account.allocations.fold(balance, (left, a) => left - toPaise(a.amount));
   return [
     if (unallocated < 0)
       (
@@ -136,19 +136,19 @@ List<_Negative> _negativesOf(AccountDto account) {
         budgetName: null,
       ),
     for (final a in account.allocations)
-      if (_paise(a.amount) < 0)
+      if (toPaise(a.amount) < 0)
         (
-          paise: -_paise(a.amount),
+          paise: -toPaise(a.amount),
           problem: (
             before: '${a.budgetName} is negative '
-                '(${_rupees(_paise(a.amount))}) in the ',
+                '(${_rupees(toPaise(a.amount))}) in the ',
             link: account.name,
             // Not "the Union Account account"
             after: account.name.trim().toLowerCase().endsWith('account')
                 ? '.'
                 : ' account.',
           ),
-          fix: unallocated + _paise(a.amount) >= 0
+          fix: unallocated + toPaise(a.amount) >= 0
               ? 'Add money from Unallocated.'
               : 'Add money from another budget.',
           action: HomeIssueAction.moveFunds,
@@ -177,9 +177,6 @@ IssueText _summary(List<_Negative> negatives) {
         )
       : (before: '', link: '${budgets.length} budgets', after: ' are negative.');
 }
-
-/// Whole paise, so sums of amounts can be compared with zero exactly.
-int _paise(String amount) => ((double.tryParse(amount) ?? 0) * 100).round();
 
 /// The word joiner (U+2060) keeps the minus sign on the same line as the amount.
 String _rupees(int paise) =>

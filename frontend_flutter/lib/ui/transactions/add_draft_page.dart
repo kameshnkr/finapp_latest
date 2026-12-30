@@ -308,18 +308,21 @@ class _AddDraftPageState extends State<AddDraftPage> {
                       fontWeight: FontWeight.w600)),
             ),
             const SizedBox(height: 10),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: SingleChildScrollView(
-                child: AccountChoices(
-                  accounts: accounts,
-                  manual: true,
-                  tile: (a) => _AccountTile(
-                    account: a,
-                    onTap: () => setState(() {
-                      _accountId = a.id;
-                      _stage = _Stage.note;
-                    }),
+            // Flexible: a short screen has less room than that
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  child: AccountChoices(
+                    accounts: accounts,
+                    manual: true,
+                    tile: (a) => _AccountTile(
+                      account: a,
+                      onTap: () => setState(() {
+                        _accountId = a.id;
+                        _stage = _Stage.note;
+                      }),
+                    ),
                   ),
                 ),
               ),

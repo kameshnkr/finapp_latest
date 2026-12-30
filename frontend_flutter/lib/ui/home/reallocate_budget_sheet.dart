@@ -65,7 +65,7 @@ extension on _Mode {
 ///
 /// Deliberately independent of [AppController.api]'s existing
 /// `reallocateAllocation` (the per-account Accounts-tab flow powering
-/// `BudgetReallocationSheet`) — that flow, and the "Unallocated" bucket it
+/// `MoveFundsScreen`) — that flow, and the "Unallocated" bucket it
 /// exposes, are never touched by this one.
 Future<void> showReallocateBudgetSheet(
   BuildContext context, {

@@ -13,6 +13,15 @@ void main() {
     }
   });
 
+  test('exact rupees keep every digit', () {
+    for (final (paise, text) in [
+      (0, '₹0'), (5, '₹0.05'), (99900, '₹999'), (100000, '₹1,000'),
+      (19790050, '₹1,97,900.50'), (1234567800, '₹1,23,45,678'), (-50000, '-₹500'),
+    ]) {
+      expect(exactRupees(paise), text);
+    }
+  });
+
   test('still truncates instead of rounding up', () {
     expect(compactAmount(197900), '1.97L');
     expect(compactAmount(1999.99), '1.99k');

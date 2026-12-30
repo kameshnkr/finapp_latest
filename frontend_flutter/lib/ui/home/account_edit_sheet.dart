@@ -8,7 +8,7 @@ import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import '../widgets/account_type_picker.dart';
 import 'account_type_dialog.dart';
-import 'budget_reallocation_sheet.dart';
+import 'move_funds_screen.dart';
 
 class AccountEditSheet extends StatefulWidget {
   const AccountEditSheet({super.key, required this.accountId});
@@ -24,9 +24,11 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   String _type = 'bank';
   bool _saving = false;
 
-  // Seed text controllers once per account version to stay fresh after
-  // a reallocation updates the account in the controller.
+  // Follows the account when it is updated, e.g. by moving funds, except for
+  // what the user has changed here and not saved yet.
   int _seededVersion = -1;
+  String _seededName = '';
+  String _seededType = 'bank';
 
   AccountDto? _findAccount(List<AccountDto> accounts) {
     for (final a in accounts) {
@@ -36,11 +38,12 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   }
 
   void _seedIfNeeded(AccountDto account) {
-    if (_seededVersion != account.version) {
-      _name.text = account.name;
-      _type = account.accountType;
-      _seededVersion = account.version;
-    }
+    if (_seededVersion == account.version) return;
+    if (_name.text == _seededName) _name.text = account.name;
+    if (_type == _seededType) _type = account.accountType;
+    _seededName = account.name;
+    _seededType = account.accountType;
+    _seededVersion = account.version;
   }
 
   @override
@@ -397,7 +400,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   /// [budgetId] null = the unallocated money.
   Widget _adjustButton(AccountDto account, String? budgetId) {
     return TextButton.icon(
-      onPressed: () => showBudgetReallocationSheet(context, account, budgetId),
+      onPressed: () => showMoveFunds(context, account, budgetId),
       icon: const Icon(Icons.tune, size: 13),
       label: const Text('Adjust'),
       style: TextButton.styleFrom(

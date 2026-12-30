@@ -129,7 +129,6 @@ class BudgetDto {
     required this.estimated,
     required this.spent,
     required this.fundsAvailable,
-    required this.allocationCount,
     required this.version,
     required this.categories,
     this.archivedCategories = const [],
@@ -148,9 +147,6 @@ class BudgetDto {
   final String estimated;
   final String spent;
   final String fundsAvailable;
-
-  /// Number of accounts that have allocations to this budget
-  final int allocationCount;
   final int version;
   final List<CategoryDto> categories;
   final List<ArchivedCategoryDto> archivedCategories;
@@ -169,7 +165,6 @@ class BudgetDto {
       estimated: j['estimated'] as String,
       spent: j['spent'] as String,
       fundsAvailable: j['fundsAvailable'] as String,
-      allocationCount: j['allocationCount'] as int? ?? 0,
       version: j['version'] as int,
       categories: cats,
       archivedCategories: (j['archivedCategories'] as List<dynamic>? ?? [])

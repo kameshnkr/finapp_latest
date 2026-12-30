@@ -10,11 +10,10 @@ import '../widgets/date_filter_bar.dart';
 import '../widgets/coming_soon_placeholder.dart';
 import '../widgets/profile_view.dart';
 import 'budget_tab.dart';
-import 'account_edit_sheet.dart';
 import 'accounts_tab.dart';
-import 'budget_reallocation_sheet.dart';
 import 'home_issues.dart';
 import 'home_issues_bar.dart';
+import 'move_funds_screen.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // HomeScreen — shell: owns ONLY the Banking/Investments global toggle and
@@ -89,28 +88,32 @@ class _GlobalSwitcher extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withAlpha(180),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _SwitcherPill(
-            icon: Icons.account_balance_rounded,
-            label: 'Banking',
-            active: isBanking,
-            onTap: () => onChanged(true),
-          ),
-          _SwitcherPill(
-            icon: Icons.bar_chart_rounded,
-            label: 'Investments',
-            active: !isBanking,
-            onTap: () => onChanged(false),
-          ),
-        ],
+    // Shrinks to fit on narrow screens or with large text.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Container(
+        height: 40,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withAlpha(180),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SwitcherPill(
+              icon: Icons.account_balance_rounded,
+              label: 'Banking',
+              active: isBanking,
+              onTap: () => onChanged(true),
+            ),
+            _SwitcherPill(
+              icon: Icons.bar_chart_rounded,
+              label: 'Investments',
+              active: !isBanking,
+              onTap: () => onChanged(false),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -272,7 +275,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     );
   }
 
-  void _showAccount(String id) {
+  void _showAccount(String? id) {
     _accountToShow.value = id;
     _homeSubTab.animateTo(1);
   }
@@ -283,9 +286,8 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
       case HomeIssueAction.settleDraftsFirst:
         _openDrafts();
       case HomeIssueAction.moveFunds:
-        showBudgetReallocationSheet(context, issue.account!, issue.budgetId!);
       case HomeIssueAction.fixBudgets:
-        showEditAccountSheet(context, issue.account!.id);
+        showMoveFunds(context, issue.account!, issue.budgetId);
       case HomeIssueAction.addTransaction:
       case HomeIssueAction.uploadStatement:
         Navigator.of(context).push<void>(
@@ -319,7 +321,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
                 child: TabBarView(
                   controller: _homeSubTab,
                   children: [
-                    const BudgetTab(),
+                    BudgetTab(onShowAccount: _showAccount),
                     AccountsTab(accountToShow: _accountToShow),
                   ],
                 ),

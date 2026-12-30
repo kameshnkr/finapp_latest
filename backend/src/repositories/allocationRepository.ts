@@ -19,7 +19,8 @@ export async function listAllocationsForAccounts(
   if (accountIds.length === 0) return [];
   const r = await pool.query<AllocationRow>(
     `SELECT id, account_id, budget_id, amount::text, version, created_at
-     FROM account_budget_allocations WHERE account_id = ANY($1::bigint[])`,
+     FROM account_budget_allocations WHERE account_id = ANY($1::bigint[])
+     ORDER BY budget_id`, // oldest budget first; otherwise an update moves a row
     [accountIds]
   );
   return r.rows;

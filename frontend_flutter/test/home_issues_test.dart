@@ -5,11 +5,10 @@ import 'package:finapp/data/api_client.dart';
 import 'package:finapp/data/models/models.dart';
 import 'package:finapp/state/app_controller.dart';
 import 'package:finapp/state/investments_controller.dart';
-import 'package:finapp/ui/home/account_edit_sheet.dart';
-import 'package:finapp/ui/home/budget_reallocation_sheet.dart';
 import 'package:finapp/ui/home/home_issues.dart';
 import 'package:finapp/ui/home/home_issues_bar.dart';
 import 'package:finapp/ui/home/home_screen.dart';
+import 'package:finapp/ui/home/move_funds_screen.dart';
 import 'package:finapp/ui/transactions/add_draft_page.dart';
 import 'package:finapp/ui/transactions/drafts_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
@@ -197,6 +196,36 @@ void main() {
       expect(find.byType(HomeIssuesBar), findsNothing);
     });
 
+    testWidgets('the Banking / Investments switch fits on a narrow screen', (tester) async {
+      tester.view.physicalSize = const Size(280, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _Server().open(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Investments').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('the info next to a balance depends on the account type', (tester) async {
+      final s = _Server()..accounts = [_json('HDFC', '100', {}), _json('Wallet', '50', {}, type: 'cash')];
+      await s.open(tester);
+      await tester.tap(find.text('Accounts'));
+      await tester.pumpAndSettle();
+      for (final (account, message) in [
+        ('HDFC', 'To keep this balance up to date, upload your latest statements and settle the drafts.'),
+        ('Wallet', 'To keep this balance up to date, add your transactions and settle the drafts.'),
+      ]) {
+        expect(find.text(message), findsNothing);
+        await tester.tap(find.descendant(
+            of: find.ancestor(of: find.text(account), matching: find.byType(Card)),
+            matching: find.byIcon(Icons.info_outline_rounded)));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text(message), findsOneWidget);
+        await tester.tapAt(const Offset(5, 590)); // anywhere else closes it
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsNothing);
+      }
+    });
+
     testWidgets('swipes between messages, on both tabs, and leaves the tab alone', (tester) async {
       final s = _Server()
         ..draftCount = 60
@@ -266,7 +295,7 @@ void main() {
       expect(highlighted('HDFC'), isFalse);
 
       // Again, from the top of the Accounts tab
-      await tester.drag(find.text('Allocated ').hitTestable().first, const Offset(0, 5000));
+      await tester.drag(find.text('Unallocated').hitTestable().first, const Offset(0, 5000));
       await tester.pumpAndSettle();
       expect(find.text('HDFC').hitTestable(), findsNothing);
       await tapMessage();
@@ -308,9 +337,8 @@ void main() {
       await s.open(tester);
       await tester.tap(find.text('Move Funds'));
       await tester.pumpAndSettle();
-      expect(tester.widget<BudgetReallocationSheet>(find.byType(BudgetReallocationSheet)).targetBudgetId,
-          'Food');
-      Navigator.of(tester.element(find.byType(BudgetReallocationSheet))).pop();
+      expect(tester.widget<MoveFundsScreen>(find.byType(MoveFundsScreen)).budgetId, 'Food');
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
       s.accounts = [_json('HDFC', '100', {'Food': '600'})];
@@ -318,8 +346,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Fix Budgets'));
       await tester.pumpAndSettle();
-      expect(find.byType(AccountEditSheet), findsOneWidget);
-      Navigator.of(tester.element(find.byType(AccountEditSheet))).pop();
+      expect(find.byType(MoveFundsScreen), findsOneWidget);
+      // Only the budget to take it from is left to pick
+      expect(find.widgetWithText(FilledButton, 'Move ₹500'), findsOneWidget);
+      expect(find.text('Select'), findsOneWidget);
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
       s.accounts = [_json('HDFC', '1', {})];
@@ -358,6 +389,33 @@ void main() {
       expect(find.text('HDFC'), findsNothing);
       await enterAmount();
       expect(find.text('Select Account'), findsOneWidget);
+    });
+
+    testWidgets('Add Draft fits a short screen, where the accounts scroll', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _Server()
+        ..accounts = [
+          for (var i = 1; i <= 6; i++) _json('Cash $i', '50', {}, type: 'cash'),
+          _json('HDFC', '100', {}),
+        ];
+      await s.open(tester);
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('3'));
+      await tester.pump();
+      await tester.tap(find.text('Credited'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('Cash 6').hitTestable(), findsNothing);
+      await tester.ensureVisible(find.text('Cash 6'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cash 6'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add a note'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('notices drafts added elsewhere, reloading only then', (tester) async {
