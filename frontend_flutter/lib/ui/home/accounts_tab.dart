@@ -171,13 +171,18 @@ class _AccountCard extends StatelessWidget {
                       const SizedBox(height: 2),
                       // Balance — featured number (same visual weight as
                       // Spent/Available in budget cards)
-                      Text(
-                        compactAmount(balance),
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.amount,
-                          letterSpacing: -0.3,
-                        ),
+                      Row(
+                        children: [
+                          Text(
+                            compactAmount(balance),
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.amount,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          _BalanceInfo(isCash: a.isCash),
+                        ],
                       ),
                     ],
                   ),
@@ -212,6 +217,45 @@ class _AccountCard extends StatelessWidget {
                 ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Says, on tap, how to keep the balance next to it up to date.
+class _BalanceInfo extends StatelessWidget {
+  const _BalanceInfo({required this.isCash});
+  final bool isCash;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Tooltip(
+      message: 'To keep this balance up to date, '
+          '${isCash ? 'add your transactions' : 'upload your latest statements'}'
+          ' and settle the drafts.',
+      triggerMode: TooltipTriggerMode.tap,
+      showDuration: const Duration(seconds: 6),
+      constraints: const BoxConstraints(maxWidth: 260),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      // Solid, as the default lets the rows behind it show through
+      decoration: BoxDecoration(
+        color: cs.inverseSurface,
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+      ),
+      textStyle: theme.textTheme.bodySmall?.copyWith(
+        color: cs.onInverseSurface,
+        height: 1.4,
+      ),
+      child: Padding(
+        // Easier to tap than the icon alone
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Icon(
+          Icons.info_outline_rounded,
+          size: 16,
+          color: cs.onSurfaceVariant,
         ),
       ),
     );

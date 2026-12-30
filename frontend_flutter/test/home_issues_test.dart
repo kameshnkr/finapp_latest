@@ -205,6 +205,27 @@ void main() {
       expect(find.text('Investments').hitTestable(), findsOneWidget);
     });
 
+    testWidgets('the info next to a balance depends on the account type', (tester) async {
+      final s = _Server()..accounts = [_json('HDFC', '100', {}), _json('Wallet', '50', {}, type: 'cash')];
+      await s.open(tester);
+      await tester.tap(find.text('Accounts'));
+      await tester.pumpAndSettle();
+      for (final (account, message) in [
+        ('HDFC', 'To keep this balance up to date, upload your latest statements and settle the drafts.'),
+        ('Wallet', 'To keep this balance up to date, add your transactions and settle the drafts.'),
+      ]) {
+        expect(find.text(message), findsNothing);
+        await tester.tap(find.descendant(
+            of: find.ancestor(of: find.text(account), matching: find.byType(Card)),
+            matching: find.byIcon(Icons.info_outline_rounded)));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text(message), findsOneWidget);
+        await tester.tapAt(const Offset(5, 590)); // anywhere else closes it
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsNothing);
+      }
+    });
+
     testWidgets('swipes between messages, on both tabs, and leaves the tab alone', (tester) async {
       final s = _Server()
         ..draftCount = 60
