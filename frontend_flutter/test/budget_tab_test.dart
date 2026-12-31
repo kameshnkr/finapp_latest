@@ -166,7 +166,7 @@ void main() {
       await open(tester);
       await tap(tester, find.text('2 accounts'));
       await tap(tester, find.text('Add another account allocation'));
-      expect(find.text('₹5,00,000 unallocated'), findsOneWidget);
+      expect(find.text('Adjust from unallocated'), findsOneWidget); // no other budgets
       await tap(tester, find.text('Axis'));
       await move(tester, '250');
       expect(inSheet('Axis'), findsOneWidget);
@@ -189,16 +189,23 @@ void main() {
       expect(find.text('1 account'), findsOneWidget);
     });
 
-    testWidgets('an account with all of its money in budgets does not look empty', (tester) async {
-      await _open(tester,
-          size: const Size(400, 800), balance: '700', amounts: {'HDFC': '0'}, other: '700');
-      await tap(tester, find.text('Add funds'));
-      await tap(tester, find.text('Add account allocation'));
-      expect(find.text('Adjust from other budgets'), findsOneWidget);
-      expect(find.descendant(of: find.byType(BottomSheet).last, matching: find.text('₹0')), findsNothing);
-      await tap(tester, find.text('HDFC'));
-      expect(find.byType(MoveFundsScreen), findsOneWidget);
-    });
+    for (final (balance, sources) in [
+      ('700', 'Adjust from other budgets'),
+      ('900', 'Adjust from unallocated or other budgets'),
+    ]) {
+      testWidgets('an account to add says: $sources', (tester) async {
+        await _open(tester,
+            size: const Size(400, 800), balance: balance, amounts: {'HDFC': '0'}, other: '700');
+        await tap(tester, find.text('Add funds'));
+        await tap(tester, find.text('Add account allocation'));
+        expect(find.text(sources), findsOneWidget);
+        // An amount could be taken for the balance
+        expect(find.descendant(of: find.byType(BottomSheet).last, matching: find.textContaining('₹')),
+            findsNothing);
+        await tap(tester, find.text('HDFC'));
+        expect(find.byType(MoveFundsScreen), findsOneWidget);
+      });
+    }
 
     testWidgets('an account without any money cannot be added', (tester) async {
       await _open(tester, size: const Size(400, 800), balance: '0', amounts: {'HDFC': '0'});

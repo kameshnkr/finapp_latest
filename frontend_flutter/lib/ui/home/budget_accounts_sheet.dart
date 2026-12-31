@@ -82,20 +82,15 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
     final id = await showBudgetPicker(
       context,
       title: 'Add Account Allocation',
-      // In words instead: ₹0 unallocated would look like an empty account
+      // Only where money can come from: ₹0 would look like an empty account
       showAmounts: false,
       iconOf: (id) => _accountIcon(others.firstWhere((a) => a.id == id)),
       options: [
         for (final a in others)
           (
             fund: (id: a.id, name: a.name, paise: unallocatedIn(a)),
-            disabledReason: unallocatedIn(a) > 0 ||
-                    a.allocations.any((x) => toPaise(x.amount) > 0)
-                ? null
-                : 'Nothing to move',
-            hint: unallocatedIn(a) > 0
-                ? '${exactRupees(unallocatedIn(a))} unallocated'
-                : 'Adjust from other budgets',
+            disabledReason: _sourcesIn(a) == null ? 'Nothing to move' : null,
+            hint: _sourcesIn(a),
           ),
       ],
     );
@@ -243,6 +238,18 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
       ),
     );
   }
+}
+
+/// Where money can come from in an account that has none for the budget yet, or
+/// null when there is none at all.
+String? _sourcesIn(AccountDto account) {
+  final budgets = account.allocations.any((x) => toPaise(x.amount) > 0);
+  if (unallocatedIn(account) > 0) {
+    return budgets
+        ? 'Adjust from unallocated or other budgets'
+        : 'Adjust from unallocated';
+  }
+  return budgets ? 'Adjust from other budgets' : null;
 }
 
 IconData _accountIcon(AccountDto account) => account.isCash
