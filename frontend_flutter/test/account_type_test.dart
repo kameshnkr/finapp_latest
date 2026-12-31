@@ -8,6 +8,7 @@ import 'package:finapp/ui/home/account_edit_sheet.dart';
 import 'package:finapp/ui/home/accounts_tab.dart';
 import 'package:finapp/ui/home/budget_editor_sheet.dart';
 import 'package:finapp/ui/transactions/add_draft_page.dart';
+import 'package:finapp/ui/transactions/settled_page.dart';
 import 'package:finapp/ui/transactions/statement_upload_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
 import 'package:finapp/ui/widgets/account_type_picker.dart';
@@ -90,6 +91,8 @@ void main() {
 
   testWidgets('manual: only cash accounts can be picked', (tester) async {
     await _open(tester, {'HDFC': 'bank', 'Wallet': 'cash'}, add);
+    expect(find.byType(StatementUploadPage), findsOneWidget); // the default
+    await _tap(tester, 'Manual');
     await _tap(tester, '5');
     await _tap(tester, 'Debited');
     expect(y(tester, 'Wallet'), lessThan(y(tester, _useStatement)));
@@ -160,6 +163,30 @@ void main() {
     await _tap(tester, 'Manual');
     expect(find.byType(AddDraftPage), findsOneWidget);
     expect(find.text('HDFC'), findsNothing);
+  });
+
+  testWidgets('a given cash account opens on Manual', (tester) async {
+    await _open(tester, {'HDFC': 'bank', 'Wallet': 'cash'},
+        const TransactionsScreen(initialTab: 0, draftAccountId: 'Wallet'));
+    expect(find.byType(AddDraftPage), findsOneWidget);
+  });
+
+  testWidgets('without drafts, the Drafts tab leads to the other two', (tester) async {
+    const none = 'No pending draft transactions';
+    await _open(tester, {'HDFC': 'bank', 'Wallet': 'cash'}, const TransactionsScreen());
+    await _settle(tester);
+    expect(find.text(none), findsOneWidget);
+    await _tap(tester, 'Add Drafts');
+    await _settle(tester);
+    expect(find.byType(StatementUploadPage), findsOneWidget);
+    expect(find.text(none), findsNothing);
+
+    await _tap(tester, 'Drafts');
+    await _settle(tester);
+    await _tap(tester, 'View Settled Transactions');
+    await _settle(tester);
+    expect(find.byType(SettledPage), findsOneWidget);
+    expect(find.text(none), findsNothing);
   });
 
   String type(WidgetTester tester) =>

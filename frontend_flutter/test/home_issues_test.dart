@@ -481,6 +481,11 @@ void main() {
         ];
       await s.open(tester);
       await tester.tap(find.text('Add'));
+      // The statement page, shown first, never stops animating
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.tap(find.text('Manual'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('3'));
       await tester.pump();

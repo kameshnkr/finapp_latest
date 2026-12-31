@@ -144,7 +144,11 @@ const _kHideSettledPopup = 'hideSettledPopup';
 const _kUnallocated = '__unallocated__';
 
 class DraftsPage extends StatefulWidget {
-  const DraftsPage({super.key});
+  const DraftsPage({super.key, this.onAddDrafts, this.onViewSettled});
+
+  /// Open the tabs next to this one. Offered when there are no drafts at all.
+  final VoidCallback? onAddDrafts;
+  final VoidCallback? onViewSettled;
 
   @override
   State<DraftsPage> createState() => _DraftsPageState();
@@ -412,7 +416,6 @@ class _DraftsPageState extends State<DraftsPage> {
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
     final drafts = app.drafts;
-    final cs = Theme.of(context).colorScheme;
 
     return Column(
       children: [
@@ -423,22 +426,17 @@ class _DraftsPageState extends State<DraftsPage> {
         Expanded(
           child: drafts.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.inbox_outlined,
-                          size: 48,
-                          color: cs.onSurfaceVariant.withAlpha(100)),
-                      const SizedBox(height: 10),
-                      Text(
-                          app.hasFilters
-                              ? 'No drafts match these filters'
-                              : 'No drafts',
-                          style: TextStyle(
-                              color: cs.onSurfaceVariant,
-                              fontWeight: FontWeight.w500)),
-                    ],
-                  ),
+                  child: app.loading
+                      ? const CircularProgressIndicator()
+                      : _NoDrafts(
+                          // The list only has those of the picked dates
+                          hasOthers: app.draftSummary == null
+                              ? app.hasFilters
+                              : app.draftCount > 0,
+                          hasFilters: app.hasFilters,
+                          onAddDrafts: widget.onAddDrafts,
+                          onViewSettled: widget.onViewSettled,
+                        ),
                 )
               : Builder(builder: (context) {
                   final flatItems = _buildFlatItems(drafts);
@@ -625,6 +623,69 @@ class _DraftsPageState extends State<DraftsPage> {
       }
     }
     return null;
+  }
+}
+
+// ── No drafts ────────────────────────────────────────────────────────────────
+
+class _NoDrafts extends StatelessWidget {
+  const _NoDrafts({
+    required this.hasOthers,
+    required this.hasFilters,
+    required this.onAddDrafts,
+    required this.onViewSettled,
+  });
+
+  /// There are drafts, but the filters or dates hide them.
+  final bool hasOthers;
+  final bool hasFilters;
+  final VoidCallback? onAddDrafts;
+  final VoidCallback? onViewSettled;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final onAddDrafts = this.onAddDrafts;
+    final onViewSettled = this.onViewSettled;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.inbox_outlined,
+              size: 48, color: cs.onSurfaceVariant.withAlpha(100)),
+          const SizedBox(height: 10),
+          Text(
+            !hasOthers
+                ? 'No pending draft transactions'
+                : hasFilters
+                ? 'No drafts match these filters'
+                : 'No drafts in these dates',
+            style: TextStyle(
+                color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+          ),
+          if (!hasOthers && onAddDrafts != null && onViewSettled != null) ...[
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: onAddDrafts,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(200, 46),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadii.md)),
+              ),
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+              label: const Text('Add Drafts'),
+            ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: onViewSettled,
+              icon: const Icon(Icons.task_alt_rounded, size: 16),
+              label: const Text('View Settled Transactions'),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
