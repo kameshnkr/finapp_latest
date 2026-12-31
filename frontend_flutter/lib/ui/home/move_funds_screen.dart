@@ -421,6 +421,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                 after: showAfter && _from != null
                     ? _from!.paise - _amount
                     : null,
+                isMissing: _from == null && _amount > 0,
                 onTap: _saving ? null : () => _pick(isFrom: true),
               ),
             ),
@@ -438,6 +439,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                 key: const ValueKey('to'),
                 fund: _to,
                 after: showAfter && _to != null ? _to!.paise + _amount : null,
+                isMissing: _to == null && _amount > 0,
                 onTap: _saving ? null : () => _pick(isFrom: false),
               ),
             ),
@@ -544,8 +546,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                   style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
                 ),
               ),
-            if (available > 0 && _amount != available)
-              fill(_isShort ? 'Use' : 'Use all', available),
+            if (_isShort && available > 0) fill('Use', available),
             if (_canCover && _amount != _negative)
               fill('Cover negative', _negative),
           ],
@@ -662,17 +663,19 @@ class _SwapButton extends StatelessWidget {
 }
 
 /// One side of the move. Shows what it has now and, with [after], what it
-/// will have.
+/// will have. Red when it [isMissing]: there is an amount, but no budget yet.
 class _FundField extends StatelessWidget {
   const _FundField({
     super.key,
     required this.fund,
     required this.after,
+    required this.isMissing,
     required this.onTap,
   });
 
   final Fund? fund;
   final int? after;
+  final bool isMissing;
   final VoidCallback? onTap;
 
   @override
@@ -681,6 +684,7 @@ class _FundField extends StatelessWidget {
     final cs = theme.colorScheme;
     final fund = this.fund;
     final after = this.after;
+    final accent = isMissing ? AppColors.loss : cs.primary;
 
     final amountStyle = theme.textTheme.labelSmall?.copyWith(
       color: cs.onSurfaceVariant,
@@ -708,9 +712,9 @@ class _FundField extends StatelessWidget {
             height: _fieldHeight(context),
             padding: const EdgeInsets.only(left: 9, right: 4),
             decoration: BoxDecoration(
-              color: fund == null ? cs.primary.withAlpha(14) : null,
+              color: fund == null ? accent.withAlpha(14) : null,
               border: Border.all(
-                color: fund == null ? cs.primary : AppColors.cardBorder,
+                color: fund == null ? accent : AppColors.cardBorder,
                 width: fund == null ? 1.5 : 1,
               ),
               borderRadius: BorderRadius.circular(AppRadii.sm),
@@ -726,7 +730,7 @@ class _FundField extends StatelessWidget {
                       height: 1.2,
                       letterSpacing: 0,
                       fontWeight: FontWeight.w600,
-                      color: fund == null ? cs.primary : null,
+                      color: fund == null ? accent : null,
                     ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -735,7 +739,7 @@ class _FundField extends StatelessWidget {
                 Icon(
                   Icons.keyboard_arrow_down_rounded,
                   size: 18,
-                  color: cs.primary,
+                  color: accent,
                 ),
               ],
             ),

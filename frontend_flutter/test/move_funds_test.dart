@@ -177,6 +177,31 @@ void main() {
     expect(find.text('3.2k'), findsOneWidget);
   });
 
+  testWidgets('with an amount, the side still to be picked is red', (tester) async {
+    bool isRed(String text) =>
+        tester.widget<Text>(find.text(text)).style?.color == AppColors.loss;
+    await _Server('1000', {'Food': '300', 'Fuel': '700'}).openFor(tester, 'Food');
+    expect(isRed('Select'), isFalse);
+    await _enter(tester, '200');
+    expect(isRed('Select'), isTrue);
+    await _enter(tester, '');
+    expect(isRed('Select'), isFalse);
+    await _enter(tester, '200');
+    await _tap(tester, find.text('Select'));
+    await _tap(tester, find.descendant(of: find.byType(BottomSheet), matching: find.text('Fuel')));
+    expect(isRed('Fuel'), isFalse);
+    expect(_button(tester).onPressed, isNotNull);
+  });
+
+  testWidgets('the same for To', (tester) async {
+    await _Server('1000', {'Food': '300'}).openFor(tester, 'Unallocated');
+    await _enter(tester, '200');
+    expect(
+      tester.widget<Text>(find.descendant(of: _side('to'), matching: find.text('Select'))).style?.color,
+      AppColors.loss,
+    );
+  });
+
   testWidgets('moves between budgets, covering only part of a negative one', (tester) async {
     final s = _Server('1000', {'Food': '-500', 'Fuel': '1500'});
     await s.openFor(tester, 'Food');
@@ -247,15 +272,14 @@ void main() {
       expect(shown(tester), hasLength(4));
     });
 
-    testWidgets('is open when it was gone to', (tester) async {
+    testWidgets('stays closed when it was gone to', (tester) async {
       final show = ValueNotifier<String?>(null);
       await _Server('1000', {for (var i = 1; i < 7; i++) 'B$i': '10'})
           .open(tester, AccountsTab(accountToShow: show));
-      expect(shown(tester), hasLength(4));
       show.value = 'A';
-      await tester.pump(); // the highlight, before it goes away
       await tester.pumpAndSettle(const Duration(seconds: 3));
-      expect(shown(tester), hasLength(6));
+      expect(show.value, isNull);
+      expect(shown(tester), hasLength(4));
     });
 
     testWidgets('has no View more with only 4', (tester) async {
@@ -296,7 +320,9 @@ void main() {
     expect(_button(tester).onPressed, isNull);
     await _tap(tester, find.text('Cover negative ₹100'));
     expect(_amount(tester), '100');
-    await _tap(tester, find.text('Use all ₹400'));
+    expect(find.textContaining('Use'), findsNothing); // only when it is too much
+    await _enter(tester, '500');
+    await _tap(tester, find.text('Use ₹400'));
     expect(_amount(tester), '400');
     expect(_button(tester).onPressed, isNotNull);
   });
@@ -347,14 +373,14 @@ void main() {
       final s = _Server('20000', {'Food': '3000', 'Fuel': '0'});
       await s.openFor(tester, 'Food');
       await _tap(tester, find.text('Calculate'));
-      expect(find.text('How much should Food have in HDFC?'), findsOneWidget);
+      expect(find.text('Expected final balance in Food in HDFC'), findsOneWidget);
       await _enter(tester, target);
       return s;
     }
 
     testWidgets('fills in the amount', (tester) async {
       await open(tester, '10000');
-      expect(find.text('You need to receive ₹7,000.'), findsOneWidget);
+      expect(find.text('You need to add ₹7,000.'), findsOneWidget);
       await _tap(tester, find.text('Use ₹7,000'));
       expect(_amount(tester), '7000');
       expect(_texts(tester, 'to').last, '₹3,000 → ₹10,000');
@@ -373,7 +399,7 @@ void main() {
       expect(find.text('It already has this much.'), findsOneWidget);
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Use Amount')).onPressed, isNull);
       await _tap(tester, find.widgetWithText(ChoiceChip, 'Unallocated'));
-      expect(find.text('How much should Unallocated have in HDFC?'), findsOneWidget);
+      expect(find.text('Expected final balance in Unallocated in HDFC'), findsOneWidget);
       expect(find.text('You need to send ₹14,000.'), findsOneWidget);
       await _tap(tester, find.text('Use ₹14,000'));
       expect(_texts(tester, 'from').last, '₹17,000 → ₹3,000');

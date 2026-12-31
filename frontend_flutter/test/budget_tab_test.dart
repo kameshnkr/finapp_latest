@@ -69,7 +69,7 @@ Future<int Function()> _open(
     value: app,
     child: MaterialApp(
       theme: buildFinappTheme(),
-      home: Scaffold(body: BudgetTab(onShowAccounts: () => shown++)),
+      home: Scaffold(body: BudgetTab(budgetToShow: ValueNotifier(null), onShowAccounts: () => shown++)),
     ),
   ));
   await tester.pumpAndSettle();
@@ -143,6 +143,27 @@ void main() {
       expect(shown(), 1);
     });
 
+    testWidgets('the budget itself has the same button', (tester) async {
+      final shown = await open(tester);
+      await tap(tester, find.text('Spent'));
+      expect(find.text('Reallocate Funds'), findsNothing);
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Adjust').first);
+      await move(tester, '500');
+      expect(inSheet('₹1,500.50'), findsOneWidget);
+      await tester.tapAt(const Offset(200, 200)); // below the success message
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(BudgetDetailScreen), findsOneWidget);
+      expect(find.text('1.4k'), findsOneWidget);
+
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Go to Accounts'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(BudgetDetailScreen), findsNothing);
+      expect(shown(), 1);
+    });
+
     testWidgets('adjusting one comes back to the new amounts', (tester) async {
       await open(tester);
       await tap(tester, find.text('2 accounts'));
@@ -165,13 +186,13 @@ void main() {
     testWidgets('another account can be added, until all are there', (tester) async {
       await open(tester);
       await tap(tester, find.text('2 accounts'));
-      await tap(tester, find.text('Add another account allocation'));
+      await tap(tester, find.text('Add another account'));
       expect(find.text('Adjust from unallocated'), findsOneWidget); // no other budgets
       await tap(tester, find.text('Axis'));
       await move(tester, '250');
       expect(inSheet('Axis'), findsOneWidget);
       expect(inSheet('₹250'), findsOneWidget);
-      expect(find.text('Add another account allocation'), findsNothing);
+      expect(find.text('Add another account'), findsNothing);
     });
 
     testWidgets('a budget without any asks for the first', (tester) async {
@@ -179,7 +200,7 @@ void main() {
       await tap(tester, find.text('Add funds'));
       expect(find.textContaining('No allocations yet'), findsOneWidget);
       expect(find.text('Adjust'), findsNothing);
-      await tap(tester, find.text('Add account allocation'));
+      await tap(tester, find.text('Add account'));
       await tap(tester, find.text('HDFC'));
       await move(tester, '300');
       expect(inSheet('HDFC'), findsOneWidget);
@@ -197,7 +218,7 @@ void main() {
         await _open(tester,
             size: const Size(400, 800), balance: balance, amounts: {'HDFC': '0'}, other: '700');
         await tap(tester, find.text('Add funds'));
-        await tap(tester, find.text('Add account allocation'));
+        await tap(tester, find.text('Add account'));
         expect(find.text(sources), findsOneWidget);
         // An amount could be taken for the balance
         expect(find.descendant(of: find.byType(BottomSheet).last, matching: find.textContaining('₹')),
@@ -210,7 +231,7 @@ void main() {
     testWidgets('an account without any money cannot be added', (tester) async {
       await _open(tester, size: const Size(400, 800), balance: '0', amounts: {'HDFC': '0'});
       await tap(tester, find.text('Add funds'));
-      await tap(tester, find.text('Add account allocation'));
+      await tap(tester, find.text('Add account'));
       expect(find.text('Nothing to move'), findsOneWidget);
       await tap(tester, find.text('HDFC'));
       expect(find.byType(MoveFundsScreen), findsNothing);

@@ -14,10 +14,21 @@ import 'new_period_dialog.dart';
 import 'previous_periods_sheet.dart';
 import 'reallocate_budget_sheet.dart';
 
+/// The "Reallocate Funds" flow is switched off, not removed: set this to true
+/// to show its button again.
+const _reallocateEnabled = false;
+
 class BudgetDetailScreen extends StatelessWidget {
-  const BudgetDetailScreen({super.key, required this.budgetId});
+  const BudgetDetailScreen({
+    super.key,
+    required this.budgetId,
+    required this.onShowAccounts,
+  });
 
   final String budgetId;
+
+  /// Opens the Accounts tab, once this screen is closed.
+  final VoidCallback onShowAccounts;
 
   BudgetDto? _find(List<BudgetDto> budgets) {
     for (final b in budgets) {
@@ -81,7 +92,16 @@ class BudgetDetailScreen extends StatelessWidget {
             // disables it) when the user has only a single Budget total —
             // there's nowhere to send funds to. Mirrors Investments' Pot
             // "Transfer" button (see pots_tab.dart's `canReallocate`).
-            canReallocate: app.budgets.length > 1,
+            canReallocate: _reallocateEnabled && app.budgets.length > 1,
+            onOpenAccounts: () => showBudgetAccountsSheet(
+              context,
+              budgetId: b.id,
+              name: b.name,
+              onShowAccounts: () {
+                Navigator.of(context).pop();
+                onShowAccounts();
+              },
+            ),
           ),
           const SizedBox(height: 6),
 
@@ -236,6 +256,7 @@ class _BudgetSummaryCard extends StatefulWidget {
     required this.pct,
     required this.overBudget,
     required this.canReallocate,
+    required this.onOpenAccounts,
   });
 
   final BudgetDto budget;
@@ -253,6 +274,9 @@ class _BudgetSummaryCard extends StatefulWidget {
   /// one Budget total.
   final bool canReallocate;
 
+  /// Opens which accounts the money is in, as on the home screen.
+  final VoidCallback onOpenAccounts;
+
   @override
   State<_BudgetSummaryCard> createState() => _BudgetSummaryCardState();
 }
@@ -267,13 +291,8 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
 
     final estimatedColor = AppColors.number;
     final spentColor = widget.spent == 0 ? cs.onSurfaceVariant : AppColors.loss;
-    final availableColor = widget.available < 0
-        ? AppColors.loss
-        : AppColors.amount;
     final barColor = AppColors.loss.withAlpha(200);
     final dividerColor = cs.outlineVariant.withAlpha(80);
-
-    final acctLabel = accountCountLabel(widget.accountCount);
 
     final hasCategories = widget.budget.categories.isNotEmpty;
 
@@ -365,13 +384,10 @@ class _BudgetSummaryCardState extends State<_BudgetSummaryCard> {
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    BudgetStatColumn(
-                                      label: 'Funds Available',
-                                      value: compactAmount(widget.available),
-                                      valueColor: availableColor,
-                                      subtitle: acctLabel,
-                                      icon:
-                                          Icons.account_balance_wallet_outlined,
+                                    FundsAvailableButton(
+                                      available: widget.available,
+                                      accountCount: widget.accountCount,
+                                      onTap: widget.onOpenAccounts,
                                     ),
                                     if (widget.canReallocate) ...[
                                       const SizedBox(height: 8),

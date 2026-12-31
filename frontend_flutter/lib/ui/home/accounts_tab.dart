@@ -31,8 +31,11 @@ class _AccountsTabState extends State<AccountsTab> {
   void initState() {
     super.initState();
     widget.accountToShow.addListener(_showAccount);
-    // Usually set just before this tab is opened.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _showAccount());
+    // Usually set just before this tab is opened. Starts once it is, so that
+    // it can be followed.
+    if (widget.accountToShow.value != null) {
+      Future<void>.delayed(kTabScrollDuration, _showAccount);
+    }
   }
 
   @override
@@ -53,7 +56,7 @@ class _AccountsTabState extends State<AccountsTab> {
     Scrollable.of(card).position.ensureVisible(
           card.findRenderObject()!,
           alignment: 0.05,
-          duration: const Duration(milliseconds: 350),
+          duration: const Duration(milliseconds: 500),
           curve: Curves.easeInOut,
         );
     setState(() => _highlightedId = id);
@@ -149,13 +152,6 @@ class _AccountCardState extends State<_AccountCard> {
   bool _expanded = false;
 
   @override
-  void didUpdateWidget(_AccountCard old) {
-    super.didUpdateWidget(old);
-    // Opened from a message or a budget, which may be one of the hidden ones.
-    if (widget.highlighted && !old.highlighted) _expanded = true;
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -233,6 +229,9 @@ class _AccountCardState extends State<_AccountCard> {
               _FundRow(
                 name: 'Unallocated',
                 amount: unallocatedIn(a) / 100,
+                // With a negative balance, that is what has to be fixed
+                highlighted:
+                    widget.highlighted && balance >= 0 && unallocatedIn(a) < 0,
                 isBudget: false,
                 onTap: () => showMoveFunds(context, a, null),
               ),
@@ -373,6 +372,7 @@ class _FundRow extends StatelessWidget {
     required this.amount,
     required this.onTap,
     this.isBudget = true,
+    this.highlighted = false,
   });
 
   final String name;
@@ -381,6 +381,7 @@ class _FundRow extends StatelessWidget {
 
   /// The unallocated money has a hollow dot instead of a filled one.
   final bool isBudget;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -390,8 +391,12 @@ class _FundRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadii.sm),
-      child: Padding(
+      child: Ink(
         padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: highlighted ? AppColors.loss.withAlpha(28) : null,
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+        ),
         child: Row(
           children: [
             Container(

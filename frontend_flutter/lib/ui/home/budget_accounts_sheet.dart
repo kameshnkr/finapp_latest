@@ -19,6 +19,13 @@ int _budgetIn(AccountDto account, String budgetId) => account.allocations
     .where((x) => x.budgetId == budgetId)
     .fold(0, (sum, x) => sum + toPaise(x.amount));
 
+/// What all accounts have in the budget together, or with null, unallocated.
+int totalOf(String? budgetId, List<AccountDto> accounts) => accounts.fold(
+      0,
+      (sum, a) =>
+          sum + (budgetId == null ? unallocatedIn(a) : _budgetIn(a, budgetId)),
+    );
+
 /// How many accounts hold money for the budget, or are negative in it. Every
 /// account has an amount for every budget, so the zero ones don't count.
 int accountCountOf(String budgetId, List<AccountDto> accounts) =>
@@ -28,16 +35,89 @@ int accountCountOf(String budgetId, List<AccountDto> accounts) =>
 String? accountCountLabel(int count) =>
     count == 0 ? null : '$count account${count == 1 ? '' : 's'}';
 
+/// What a budget has, on a button for the accounts it is in.
+class FundsAvailableButton extends StatelessWidget {
+  const FundsAvailableButton({
+    super.key,
+    required this.available,
+    required this.accountCount,
+    required this.onTap,
+  });
+
+  final double available;
+  final int accountCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    // By the accounts, as +500 and -500 is also 0
+    final isEmpty = accountCount == 0;
+    final subtitleColor = isEmpty ? cs.primary : cs.onSurfaceVariant;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Funds Available',
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: cs.onSurfaceVariant, height: 1.2),
+        ),
+        const SizedBox(height: 4),
+        Material(
+          // Grey, so that it stays behind opening the budget
+          color: cs.surfaceContainerHighest.withAlpha(110),
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadii.sm),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 5, 8, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    compactAmount(available),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: available < 0 ? AppColors.loss : AppColors.amount,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        accountCountLabel(accountCount) ?? 'Add funds',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: subtitleColor,
+                          fontSize: 10,
+                        ),
+                      ),
+                      Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 14, color: subtitleColor),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Shows which accounts the budget's money is in, to adjust it in each. It
 /// stays open below Adjust Funds, and shows the new amounts after it.
 ///
 /// [budgetId] null = the unallocated money. [onShowAccounts] opens the
-/// Accounts tab.
+/// Accounts tab. With [markNegative], the accounts it is negative in stand out.
 Future<void> showBudgetAccountsSheet(
   BuildContext context, {
   required String? budgetId,
   required String name,
   required VoidCallback onShowAccounts,
+  bool markNegative = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -50,6 +130,7 @@ Future<void> showBudgetAccountsSheet(
       budgetId: budgetId,
       name: name,
       onShowAccounts: onShowAccounts,
+      markNegative: markNegative,
     ),
   );
 }
@@ -59,11 +140,13 @@ class _BudgetAccountsSheet extends StatefulWidget {
     required this.budgetId,
     required this.name,
     required this.onShowAccounts,
+    required this.markNegative,
   });
 
   final String? budgetId;
   final String name;
   final VoidCallback onShowAccounts;
+  final bool markNegative;
 
   @override
   State<_BudgetAccountsSheet> createState() => _BudgetAccountsSheetState();
@@ -81,7 +164,7 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
   Future<void> _addAccount(List<AccountDto> others) async {
     final id = await showBudgetPicker(
       context,
-      title: 'Add Account Allocation',
+      title: 'Add Account',
       // Only where money can come from: ₹0 would look like an empty account
       showAmounts: false,
       iconOf: (id) => _accountIcon(others.firstWhere((a) => a.id == id)),
@@ -115,12 +198,10 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
     ]);
     final listed = accounts.where((a) => _listedIds.contains(a.id)).toList();
     final others = accounts.where((a) => !_listedIds.contains(a.id)).toList();
-    final total = accounts.fold(0, (sum, a) => sum + _paiseIn(a));
+    final total = totalOf(widget.budgetId, accounts);
 
     final addLabel = Text(
-      listed.isEmpty
-          ? 'Add account allocation'
-          : 'Add another account allocation',
+      listed.isEmpty ? 'Add account' : 'Add another account',
     );
     const addIcon = Icon(Icons.add, size: 18);
     const buttonSize = Size.fromHeight(44);
@@ -195,6 +276,7 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
                         account: a,
                         budgetId: widget.budgetId,
                         paise: _paiseIn(a),
+                        marked: widget.markNegative && _paiseIn(a) < 0,
                       ),
                   ],
                 ),
@@ -262,11 +344,13 @@ class _AccountTile extends StatelessWidget {
     required this.account,
     required this.budgetId,
     required this.paise,
+    required this.marked,
   });
 
   final AccountDto account;
   final String? budgetId;
   final int paise;
+  final bool marked;
 
   @override
   Widget build(BuildContext context) {
@@ -276,7 +360,8 @@ class _AccountTile extends StatelessWidget {
     final canAdjust = account.allocations.isNotEmpty;
     return InkWell(
       onTap: canAdjust ? () => showMoveFunds(context, account, budgetId) : null,
-      child: Padding(
+      child: Ink(
+        color: marked ? AppColors.loss.withAlpha(24) : null,
         padding: EdgeInsets.fromLTRB(20, 4, canAdjust ? 12 : 20, 4),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 40),

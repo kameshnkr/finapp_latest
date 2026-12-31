@@ -491,7 +491,7 @@ void main() {
       // Smaller text: the test font is much wider than the real one.
       tester.platformDispatcher.textScaleFactorTestValue = 0.5;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      return openWith(tester, s, const BudgetDetailScreen(budgetId: '1'));
+      return openWith(tester, s, BudgetDetailScreen(budgetId: '1', onShowAccounts: () {}));
     }
 
     testWidgets('budget: a category opens its transactions of the current period', (tester) async {

@@ -1,34 +1,39 @@
+import 'dart:math';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
 import 'home_issues.dart';
 
-/// Bar above the bottom navigation with one swipeable message per issue.
+/// Bar above the bottom navigation with one swipeable message per issue. Only
+/// its buttons go anywhere, so that nothing about it is hidden.
 class HomeIssuesBar extends StatelessWidget {
   const HomeIssuesBar({
     super.key,
     required this.issues,
     required this.onAction,
-    required this.onAccountTap,
+    required this.onShow,
+    required this.onDismiss,
   });
 
   final List<HomeIssue> issues;
   final ValueChanged<HomeIssue> onAction;
 
-  /// Called with the id of the account the tapped message links to. A message
-  /// without one does the same as its button when tapped.
-  final ValueChanged<String> onAccountTap;
+  /// Goes to the account or budget a message is about.
+  final ValueChanged<HomeIssue> onShow;
+
+  /// Closes the message that is shown, not the others.
+  final ValueChanged<HomeIssue> onDismiss;
 
   @override
   Widget build(BuildContext context) {
     return _IssuePages(
-      // Back to the first message whenever the messages change.
-      key: ValueKey(issues.map((i) => i.message).join('\n')),
       issues: issues,
       onAction: onAction,
-      onAccountTap: onAccountTap,
+      onShow: onShow,
+      onDismiss: onDismiss,
     );
   }
 }
@@ -55,15 +60,16 @@ _Tone _toneOf(HomeIssue issue) =>
 
 class _IssuePages extends StatefulWidget {
   const _IssuePages({
-    super.key,
     required this.issues,
     required this.onAction,
-    required this.onAccountTap,
+    required this.onShow,
+    required this.onDismiss,
   });
 
   final List<HomeIssue> issues;
   final ValueChanged<HomeIssue> onAction;
-  final ValueChanged<String> onAccountTap;
+  final ValueChanged<HomeIssue> onShow;
+  final ValueChanged<HomeIssue> onDismiss;
 
   @override
   State<_IssuePages> createState() => _IssuePagesState();
@@ -71,6 +77,27 @@ class _IssuePages extends StatefulWidget {
 
 class _IssuePagesState extends State<_IssuePages> {
   int _page = 0;
+  PageController _pages = PageController();
+
+  @override
+  void didUpdateWidget(_IssuePages old) {
+    super.didUpdateWidget(old);
+    final before = [for (final i in old.issues) i.message];
+    final now = [for (final i in widget.issues) i.message];
+    if (listEquals(before, now)) return;
+    // With only the shown one gone, on to the next. Otherwise back to the first.
+    before.removeAt(_page);
+    _page = listEquals(before, now) ? min(_page, now.length - 1) : 0;
+    final unused = _pages;
+    WidgetsBinding.instance.addPostFrameCallback((_) => unused.dispose());
+    _pages = PageController(initialPage: _page);
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
 
   static const _textStyle = TextStyle(
     fontSize: 13,
@@ -82,6 +109,13 @@ class _IssuePagesState extends State<_IssuePages> {
   static const _bottomRowHeight = 34.0;
   static const _iconSize = 18.0;
   static const _iconGap = 8.0;
+  static const _closeSize = 32.0;
+
+  /// Between the text and the end of the padding, for the close button.
+  static const _closeSpace = 26.0;
+
+  /// More than this are a number, to leave room for the buttons.
+  static const _maxDots = 5;
   static const _padding = EdgeInsets.fromLTRB(14, 10, 10, 10);
 
   // The + button sticks out 22 px above the bottom navigation.
@@ -127,6 +161,8 @@ class _IssuePagesState extends State<_IssuePages> {
               context,
             ).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
             child: PageView.builder(
+              key: ObjectKey(_pages),
+              controller: _pages,
               itemCount: issues.length,
               onPageChanged: (i) => setState(() => _page = i),
               itemBuilder: (context, i) => _message(issues[i]),
@@ -134,11 +170,30 @@ class _IssuePagesState extends State<_IssuePages> {
           ),
           if (issues.length > 1)
             Positioned(
-              left: 0,
-              right: 0,
-              bottom: 8,
-              child: IgnorePointer(child: _dots(issues.length, tone)),
+              // In line with the text
+              left: _padding.left + _iconSize + _iconGap,
+              bottom: 10,
+              height: _bottomRowHeight,
+              child: IgnorePointer(
+                child: Center(child: _position(issues.length, tone)),
+              ),
             ),
+          Positioned(
+            top: 3,
+            right: 3,
+            width: _closeSize,
+            height: _closeSize,
+            child: IconButton(
+              onPressed: () => widget.onDismiss(issues[_page]),
+              tooltip: 'Dismiss',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.standard,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: Icon(Icons.close_rounded, size: 18, color: tone.text),
+            ),
+          ),
         ],
       ),
     );
@@ -146,16 +201,14 @@ class _IssuePagesState extends State<_IssuePages> {
 
   TextSpan _span(HomeIssue issue, [TextStyle? style]) => TextSpan(
     style: style,
-    text: issue.text.before,
     children: [
-      TextSpan(
-        text: issue.text.link,
-        style: const TextStyle(
-          fontWeight: FontWeight.w700,
-          decoration: TextDecoration.underline,
+      for (final part in issue.text)
+        TextSpan(
+          text: part.text,
+          style: part.isName
+              ? const TextStyle(fontWeight: FontWeight.w700)
+              : null,
         ),
-      ),
-      TextSpan(text: issue.text.after),
     ],
   );
 
@@ -170,6 +223,7 @@ class _IssuePagesState extends State<_IssuePages> {
         _padding.horizontal -
         _iconSize -
         _iconGap -
+        _closeSpace -
         2; // 2 = borders
     for (final issue in widget.issues) {
       final painter = TextPainter(
@@ -186,66 +240,80 @@ class _IssuePagesState extends State<_IssuePages> {
 
   Widget _message(HomeIssue issue) {
     final tone = _toneOf(issue);
-    final account = issue.account;
+    final buttonText = Theme.of(
+      context,
+    ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700);
     return Padding(
       padding: _padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
-            // All of the text, as the link alone is a small target.
-            child: Semantics(
-              link: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: account == null
-                    ? () => widget.onAction(issue)
-                    : () => widget.onAccountTap(account.id),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.error_rounded,
-                        size: _iconSize,
-                        color: tone.strong,
-                      ),
-                      const SizedBox(width: _iconGap),
-                      Expanded(
-                        child: Text.rich(
-                          _span(issue),
-                          style: _textStyle.copyWith(color: tone.text),
-                          maxLines: _maxLines,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.error_rounded,
+                    size: _iconSize,
+                    color: tone.strong,
                   ),
-                ),
+                  const SizedBox(width: _iconGap),
+                  Expanded(
+                    child: Text.rich(
+                      _span(issue),
+                      style: _textStyle.copyWith(color: tone.text),
+                      maxLines: _maxLines,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: _closeSpace),
+                ],
               ),
             ),
           ),
           const SizedBox(height: 4),
-          SizedBox(
-            height: _bottomRowHeight,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: () => widget.onAction(issue),
-                style: FilledButton.styleFrom(
-                  backgroundColor: tone.strong,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(0, _bottomRowHeight),
-                  // Otherwise it gets shorter in a desktop browser.
-                  visualDensity: VisualDensity.standard,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+          Padding(
+            // Room for the dots
+            padding: EdgeInsets.only(left: widget.issues.length > 1 ? 86 : 0),
+            child: SizedBox(
+              height: _bottomRowHeight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Row(
+                  children: [
+                    if (issue.canShow)
+                      TextButton(
+                        onPressed: () => widget.onShow(issue),
+                        style: TextButton.styleFrom(
+                          foregroundColor: tone.strong,
+                          minimumSize: const Size(0, _bottomRowHeight),
+                          visualDensity: VisualDensity.standard,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: buttonText,
+                        ),
+                        child: const Text('Show Me'),
+                      ),
+                    const SizedBox(width: 4),
+                    FilledButton(
+                      onPressed: () => widget.onAction(issue),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: tone.strong,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, _bottomRowHeight),
+                        // Otherwise it gets shorter in a desktop browser.
+                        visualDensity: VisualDensity.standard,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: buttonText,
+                      ),
+                      child: Text(issue.action.label),
+                    ),
+                  ],
                 ),
-                child: Text(issue.action.label),
               ),
             ),
           ),
@@ -254,23 +322,34 @@ class _IssuePagesState extends State<_IssuePages> {
     );
   }
 
-  Widget _dots(int count, _Tone tone) => Semantics(
+  /// Which message this is: dots, or "2/7" when there are many.
+  Widget _position(int count, _Tone tone) => Semantics(
     label: 'Message ${_page + 1} of $count',
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < count; i++)
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            width: 6,
-            height: 6,
-            margin: const EdgeInsets.symmetric(horizontal: 3),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: i == _page ? tone.strong : tone.border,
+    excludeSemantics: true,
+    child: count > _maxDots
+        ? Text(
+            '${_page + 1}/$count',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: tone.text,
             ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < count; i++)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i == _page ? tone.strong : tone.border,
+                  ),
+                ),
+            ],
           ),
-      ],
-    ),
   );
 }
