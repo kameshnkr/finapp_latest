@@ -299,7 +299,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                                 // Without budgets there is nowhere to move it.
                                 child: account.allocations.isEmpty
                                     ? null
-                                    : _adjustButton(account, null),
+                                    : AdjustButton(account: account, budgetId: null),
                               ),
                             ],
                           ),
@@ -341,8 +341,9 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                                     ),
                                     SizedBox(
                                       width: 80,
-                                      child: _adjustButton(
-                                          account, a.budgetId),
+                                      child: AdjustButton(
+                                          account: account,
+                                          budgetId: a.budgetId),
                                     ),
                                   ],
                                 ),
@@ -394,23 +395,6 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
           ],
         );
       },
-    );
-  }
-
-  /// [budgetId] null = the unallocated money.
-  Widget _adjustButton(AccountDto account, String? budgetId) {
-    return TextButton.icon(
-      onPressed: () => showMoveFunds(context, account, budgetId),
-      icon: const Icon(Icons.tune, size: 13),
-      label: const Text('Adjust'),
-      style: TextButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        textStyle: Theme.of(context)
-            .textTheme
-            .labelSmall
-            ?.copyWith(fontWeight: FontWeight.w600),
-      ),
     );
   }
 }

@@ -10,11 +10,14 @@ typedef Fund = ({String id, String name, int paise});
 typedef FundOption = ({Fund fund, String? disabledReason, String? hint});
 
 /// Returns the id of the picked fund, or null when closed without picking.
+/// [iconOf] gives the icon of each by its id, when they are not budgets.
 Future<String?> showBudgetPicker(
   BuildContext context, {
   required String title,
   required List<FundOption> options,
   String? selectedId,
+  bool showAmounts = true,
+  IconData Function(String id)? iconOf,
 }) {
   return showModalBottomSheet<String>(
     context: context,
@@ -62,6 +65,9 @@ Future<String?> showBudgetPicker(
                   itemBuilder: (context, i) => _FundTile(
                     option: options[i],
                     selected: options[i].fund.id == selectedId,
+                    showAmount: showAmounts,
+                    icon: iconOf?.call(options[i].fund.id) ??
+                        Icons.account_balance_wallet_outlined,
                   ),
                 ),
               ),
@@ -93,10 +99,17 @@ class SheetHandle extends StatelessWidget {
 }
 
 class _FundTile extends StatelessWidget {
-  const _FundTile({required this.option, required this.selected});
+  const _FundTile({
+    required this.option,
+    required this.selected,
+    required this.showAmount,
+    required this.icon,
+  });
 
   final FundOption option;
   final bool selected;
+  final bool showAmount;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -124,7 +137,7 @@ class _FundTile extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 child: Icon(
-                  Icons.account_balance_wallet_outlined,
+                  icon,
                   size: 17,
                   color: cs.primary,
                 ),
@@ -150,13 +163,15 @@ class _FundTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                exactRupees(fund.paise),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: fund.paise < 0 ? cs.error : cs.onSurfaceVariant,
+              if (showAmount) ...[
+                const SizedBox(width: 8),
+                Text(
+                  exactRupees(fund.paise),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: fund.paise < 0 ? cs.error : cs.onSurfaceVariant,
+                  ),
                 ),
-              ),
+              ],
               if (selected) ...[
                 const SizedBox(width: 8),
                 Icon(Icons.check_circle_rounded, size: 18, color: cs.primary),

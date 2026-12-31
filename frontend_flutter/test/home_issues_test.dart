@@ -8,9 +8,7 @@ import 'package:finapp/state/investments_controller.dart';
 import 'package:finapp/ui/home/home_issues.dart';
 import 'package:finapp/ui/home/home_issues_bar.dart';
 import 'package:finapp/ui/home/home_screen.dart';
-import 'package:finapp/ui/home/move_funds_screen.dart';
 import 'package:finapp/ui/transactions/add_draft_page.dart';
-import 'package:finapp/ui/transactions/drafts_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -44,6 +42,9 @@ class _Server {
   final draftQueries = <Map<String, String>>[];
   int accountLoads = 0;
 
+  /// Budgets on the Budgets tab, by name.
+  List<String> budgets = [];
+
   late final client = ApiClient(httpClient: MockClient((request) async {
     http.Response ok(Object body) => http.Response(jsonEncode(body), 200);
     switch (request.url.path) {
@@ -51,7 +52,15 @@ class _Server {
         accountLoads++;
         return ok({'accounts': accounts});
       case '/api/budgets/':
-        return ok({'budgets': []});
+        return ok({
+          'budgets': [
+            for (final b in budgets)
+              {
+                'id': b, 'name': b, 'resetType': 'manual', 'estimated': '0', 'spent': '0',
+                'fundsAvailable': '0', 'version': 1, 'categories': [],
+              },
+          ],
+        });
       case '/api/transactions/drafts/summary':
         if (draftCount == null) break;
         return ok({
@@ -69,7 +78,8 @@ class _Server {
   }));
   late final app = AppController(apiClient: client);
 
-  Future<void> open(WidgetTester tester) async {
+  /// With [wait], until the messages are there.
+  Future<void> open(WidgetTester tester, {bool wait = true}) async {
     tester.platformDispatcher.textScaleFactorTestValue = 0.5;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(MultiProvider(
@@ -80,6 +90,9 @@ class _Server {
       child: MaterialApp(theme: buildFinappTheme(), home: const HomeScreen()),
     ));
     await app.refreshAll();
+    await tester.pumpAndSettle();
+    if (!wait) return;
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
   }
 }
@@ -93,83 +106,59 @@ void main() {
       expect(_messages([_acc('HDFC', '0.30', {'Food': '0.10', 'Fuel': '0.20'})]), isEmpty);
     });
 
-    test('a negative budget, with where the money can come from', () {
-      final issue = findHomeIssues(
-          [_acc('HDFC', '100', {'Food': '-500', 'Fuel': '600'})], 0).single;
-      expect(issue.message, 'Food is negative (-\u2060₹500) in the HDFC account. Add money from another budget.');
-      expect(issue.action, HomeIssueAction.moveFunds);
-      expect(issue.budgetId, 'Food');
-      expect(_messages([_acc('HDFC', '100', {'Food': '-500'})]),
-          ['Food is negative (-\u2060₹500) in the HDFC account. Add money from Unallocated.']);
-      expect(_messages([_acc('Union Account', '100', {'Food': '-500'})]),
-          ['Food is negative (-\u2060₹500) in the Union Account. Add money from Unallocated.']);
-    });
+    // Each kind: its accounts, the message without its fix, the fix and button
+    // without drafts, and what it is about
+    final kinds = [
+      ([_acc('Union', '-20', {'Food': '-500', 'Fuel': '10'})], 'Union balance is negative.',
+          'Upload the latest statement to correct it.', HomeIssueAction.uploadStatement, ('Union', null)),
+      ([AccountDto.fromJson(_json('Wallet', '-20', {}, type: 'cash'))], 'Wallet balance is negative.',
+          'Add a transaction to correct it.', HomeIssueAction.addTransaction, ('Wallet', null)),
+      ([_acc('Union', '100', {'Food': '600'})], 'Union allocations exceed its balance.',
+          'Reduce them to match.', HomeIssueAction.fixAllocations, ('Union', null)),
+      ([_acc('Union', '100', {'Food': '-500', 'Fuel': '600'})], 'Food is negative in Union.',
+          'Adjust funds to fix it.', HomeIssueAction.adjustFunds, (null, 'Food')),
+      ([_acc('Union', '100', {'Food': '-500'}), _acc('HDFC', '9', {'Food': '-1'}), _acc('Axis', '9', {'Food': '1'})],
+          'Food is negative in 2 accounts.', 'Adjust funds to fix it.', HomeIssueAction.adjustFunds, (null, 'Food')),
+    ];
+    for (final (accounts, problem, fix, action, about) in kinds) {
+      test(problem, () {
+        final issue = findHomeIssues(accounts, 0).single;
+        expect(issue.message, '$problem $fix');
+        expect(issue.action, action);
+        expect((issue.accountId, issue.budgetId), about);
 
-    test('budgets above the balance', () {
-      final issue = findHomeIssues([_acc('HDFC', '100', {'Food': '600'})], 0).single;
-      expect(issue.message,
-          "HDFC's budget allocations exceed its total balance by ₹500. Reduce one to match.");
-      expect(issue.action, HomeIssueAction.fixBudgets);
-    });
+        final [drafts, same] = findHomeIssues(accounts, 12);
+        expect(drafts.message, '12 drafts pending. Settle them to see your latest balances.');
+        expect((drafts.action, drafts.canShow), (HomeIssueAction.settleDrafts, false));
+        expect(same.message, '$problem Settling drafts may fix it.');
+        expect((same.action, same.canShow), (HomeIssueAction.settleDraftsFirst, true));
+        expect((same.accountId, same.budgetId, same.key), (about.$1, about.$2, issue.key));
+      });
+    }
 
-    test('an account below zero hides its other problems', () {
-      final issue = findHomeIssues([_acc('HDFC', '-20', {'Food': '-500'})], 0).single;
-      expect(issue.message,
-          'HDFC balance is negative (-\u2060₹20). Upload the latest statement to correct it.');
-      expect(issue.action, HomeIssueAction.uploadStatement);
-
-      final cash = findHomeIssues(
-          [AccountDto.fromJson(_json('Wallet', '-20', {}, type: 'cash'))], 0).single;
-      expect(cash.message, 'Wallet balance is negative (-\u2060₹20). Add a transaction to correct it.');
-      expect(cash.action, HomeIssueAction.addTransaction);
-    });
-
-    test('the linked account name is kept apart, even if the budget has the same name', () {
-      final text = findHomeIssues(
-          [_acc('HDFC', '100', {'HDFC': '-5', 'Fuel': '105'})], 0).single.text;
-      expect(text.before, 'HDFC is negative (-\u2060₹5) in the ');
-      expect(text.link, 'HDFC');
-      expect(text.after, ' account. Add money from another budget.');
-    });
-
-    test('largest first', () {
-      expect(
-        findHomeIssues([
-          _acc('A', '100', {'Food': '-5', 'Fuel': '105'}),
-          _acc('B', '100', {'Food': '-50', 'Fuel': '150'}),
-          _acc('C', '-20', {}),
-        ], 0).map((i) => i.account!.name),
-        ['B', 'C', 'A'],
-      );
-    });
-
-    test('with drafts, negatives are one message that also leads to the drafts', () {
-      final food = _acc('A', '100', {'Food': '-5', 'Fuel': '105'});
-      final issues = findHomeIssues([food], 12);
-      expect(issues.map((i) => i.message), [
-        '12 drafts pending. Settle them to see your latest balances.',
-        'Food is negative (-\u2060₹5) in the A account. Settling drafts may fix this.',
-      ]);
-      expect(issues.map((i) => i.action), [HomeIssueAction.settleDrafts, HomeIssueAction.settleDraftsFirst]);
-
-      // Several at once link to the one furthest below zero
-      for (final (other, link) in [
-        (_acc('B', '9', {'Food': '-7', 'Fuel': '16'}), '2 accounts'),
-        (_acc('B', '9', {'Fuel': '-7', 'Food': '16'}), '2 budgets'),
-        (_acc('B', '-9', {}), '2 balances'),
-      ]) {
-        final issue = findHomeIssues([food, other], 1).last;
-        expect(issue.text.link, link);
-        expect(issue.account!.name, 'B');
+    test('Show Me only where the button goes somewhere else', () {
+      for (final (accounts, _, _, action, _) in kinds) {
+        expect(findHomeIssues(accounts, 0).single.canShow,
+            action == HomeIssueAction.uploadStatement || action == HomeIssueAction.addTransaction);
       }
+    });
 
-      expect(_messages([], 1), ['1 draft pending. Settle it to see your latest balances.']);
-      expect(_messages([food, _acc('B', '9', {'Food': '-1', 'Fuel': '10'})], 1).last,
-          'Food is negative in 2 accounts. Settling drafts may fix this.');
-      expect(_messages([food, _acc('B', '9', {'Fuel': '-1', 'Food': '10'})], 1).last,
-          '2 budgets are negative. Settling drafts may fix this.');
-      expect(_messages([food, _acc('B', '-9', {})], 1).last,
-          '2 balances are negative. Settling drafts may fix this.');
+    test('the names are kept apart, to be bold', () {
+      final text = findHomeIssues([_acc('HDFC', '100', {'HDFC': '-5', 'Fuel': '105'})], 0).single.text;
+      expect([for (final p in text) if (p.isName) p.text], ['HDFC', 'HDFC']);
+    });
+
+    test('one each, accounts before budgets, largest first', () {
+      expect(
+        _messages([
+          _acc('A', '100', {'Food': '-5', 'Fuel': '105'}),
+          _acc('B', '100', {'Rent': '-50', 'Fuel': '150', 'Food': '-10'}),
+          _acc('C', '-20', {}),
+          _acc('D', '10', {'Fuel': '40'}),
+        ], 1).map((m) => m.split('.').first),
+        ['1 draft pending', 'D allocations exceed its balance', 'C balance is negative',
+          'Rent is negative in B', 'Food is negative in 2 accounts'],
+      );
     });
   });
 
@@ -236,7 +225,7 @@ void main() {
       await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Message 2 of 2'), findsOneWidget);
-      expect(find.textContaining('Settling drafts may fix this'), findsOneWidget);
+      expect(find.textContaining('Settling drafts may fix it'), findsOneWidget);
       expect(find.text('Settle Drafts First'), findsOneWidget);
       expect(find.text('Add New Budget'), findsOneWidget);
 
@@ -254,54 +243,161 @@ void main() {
       expect(find.byType(HomeIssuesBar), findsNothing);
     });
 
-    testWidgets('a tapped message goes to its account card and highlights it', (tester) async {
+    bool highlighted(WidgetTester tester, String name) =>
+        (tester.widget<Card>(find.ancestor(of: find.text(name), matching: find.byType(Card)).first).shape!
+                as RoundedRectangleBorder)
+            .side.width == 2;
+    Future<void> tapAndWait(WidgetTester tester, String button) async {
+      await tester.tap(find.text(button).hitTestable());
+      // Not pumpAndSettle: the highlight has to be seen before it goes away
+      for (var i = 0; i < 18; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('Fix Allocations and Show Me go to the account and highlight it', (tester) async {
       final fine = {for (var i = 0; i < 6; i++) 'Budget $i': '10'};
       final s = _Server()
-        ..draftCount = 2
         ..accounts = [
           for (var i = 0; i < 12; i++) _json('Bank $i', '100', fine),
           _json('HDFC', '100', {'Food': '600'}),
         ];
       await s.open(tester);
-      bool highlighted(String name) =>
-          (tester.widget<Card>(find.ancestor(of: find.text(name), matching: find.byType(Card))).shape!
-                  as RoundedRectangleBorder)
-              .side.width == 2;
-      Future<void> tapMessage() async {
-        await tester.tap(find.textContaining('budget allocations'));
-        // The scroll starts once the tab is open. Not pumpAndSettle: the
-        // highlight has to be seen before it goes away.
-        for (var i = 0; i < 10; i++) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-      }
+      await tester.tap(find.textContaining('allocations exceed')); // the text does nothing
+      await tester.pumpAndSettle();
+      expect(find.text('Add New Budget'), findsOneWidget);
+      expect(find.text('Show Me'), findsNothing);
 
-      // The drafts message names no account: it opens the drafts, as its button does
-      await tester.tap(find.textContaining('drafts pending'));
-      await tester.pumpAndSettle();
-      expect(find.byType(DraftsPage), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
-      await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
-      await tester.pumpAndSettle();
-      await tapMessage();
+      await tapAndWait(tester, 'Fix Allocations');
       expect(find.text('Add New Account'), findsOneWidget);
       expect(find.text('HDFC').hitTestable(), findsOneWidget);
-      expect(highlighted('HDFC'), isTrue);
-      expect(highlighted('Bank 11'), isFalse);
-      await tester.pump(const Duration(seconds: 2));
+      expect(highlighted(tester, 'HDFC'), isTrue);
+      expect(highlighted(tester, 'Bank 11'), isFalse);
+      // With what to tap in it
+      bool marked(Finder within) => tester
+          .widgetList<Ink>(find.descendant(of: within, matching: find.byType(Ink)))
+          .any((i) => (i.decoration as BoxDecoration?)?.color != null);
+      expect(marked(find.ancestor(of: find.text('HDFC'), matching: find.byType(Card))), isTrue);
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      expect(highlighted('HDFC'), isFalse);
+      expect(highlighted(tester, 'HDFC'), isFalse);
 
-      // Again, from the top of the Accounts tab
+      // Again with drafts, from the top of the Accounts tab
+      s.draftCount = 2;
+      await s.app.refreshAll();
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
       await tester.drag(find.text('Unallocated').hitTestable().first, const Offset(0, 5000));
       await tester.pumpAndSettle();
       expect(find.text('HDFC').hitTestable(), findsNothing);
-      await tapMessage();
+      await tapAndWait(tester, 'Show Me');
       expect(find.text('HDFC').hitTestable(), findsOneWidget);
-      expect(highlighted('HDFC'), isTrue);
+      expect(highlighted(tester, 'HDFC'), isTrue);
       await tester.pumpAndSettle(const Duration(seconds: 3));
+    });
+
+    testWidgets('Adjust Funds and Show Me open the accounts of the budget', (tester) async {
+      final s = _Server()
+        ..budgets = [for (var i = 0; i < 12; i++) 'Budget $i', 'Food']
+        ..accounts = [
+          _json('HDFC', '100', {'Food': '-5', 'Fuel': '105'}),
+          _json('Axis', '100', {'Food': '50'}),
+        ];
+      await s.open(tester);
+      final sheet = find.byType(BottomSheet);
+      Color? tint(String account) => (tester
+              .widget<Ink>(find.ancestor(of: find.descendant(of: sheet, matching: find.text(account)), matching: find.byType(Ink)))
+              .decoration as BoxDecoration?)
+          ?.color;
+      for (final (drafts, button) in [(0, 'Adjust Funds'), (1, 'Show Me')]) {
+        s.draftCount = drafts;
+        await s.app.refreshAll();
+        await tester.pumpAndSettle();
+        if (drafts > 0) await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
+        await tester.tap(find.text('Accounts')); // also from the other tab
+        await tester.pumpAndSettle();
+
+        await tapAndWait(tester, button);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(sheet, findsOneWidget, reason: button);
+        expect(highlighted(tester, 'Budget 11'), isFalse);
+        expect(highlighted(tester, 'Food'), isTrue);
+        expect(tint('HDFC'), isNotNull);
+        expect(tint('Axis'), isNull);
+        await tester.pumpAndSettle(const Duration(seconds: 3));
+        await tester.tapAt(const Offset(200, 20));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+      }
+    });
+
+    testWidgets('come 2 seconds after the budgets', (tester) async {
+      final s = _Server()..draftCount = 1..accounts = [_json('HDFC', '100', {})];
+      await s.open(tester, wait: false);
+      expect(find.text('Add New Budget'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(find.byType(HomeIssuesBar), findsNothing);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(HomeIssuesBar), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('dismissed one by one, each for 10 minutes', (tester) async {
+      final s = _Server()
+        ..accounts = [_json('A', '-9', {}), _json('B', '-8', {}), _json('C', '-7', {})];
+      await s.open(tester);
+      Future<void> dismiss() async {
+        await tester.tap(find.byTooltip('Dismiss'));
+        await tester.pumpAndSettle();
+      }
+
+      // On to the next one, not back to the first
+      await tester.drag(find.byType(HomeIssuesBar), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('B balance').hitTestable(), findsOneWidget);
+      await dismiss();
+      expect(find.textContaining('C balance').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('Message 2 of 2'), findsOneWidget);
+
+      await tester.pump(const Duration(minutes: 4));
+      await dismiss();
+      expect(find.textContaining('A balance').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Message')), findsNothing);
+      await dismiss();
+      expect(find.byType(HomeIssuesBar), findsNothing);
+
+      // The same one with another message stays away
+      s.draftCount = 1;
+      await s.app.refreshAll();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 draft pending'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Message')), findsNothing);
+
+      await tester.pump(const Duration(minutes: 6));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Message 1 of 2'), findsOneWidget); // B again
+      await tester.pump(const Duration(minutes: 4));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Message 1 of 4'), findsOneWidget);
+    });
+
+    testWidgets('fits a narrow screen with large text and many messages', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _Server()
+        ..draftCount = 1
+        ..accounts = [for (var i = 0; i < 9; i++) _json('Bank $i', '-5', {})];
+      await s.open(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 0.8; // the test font is about twice as wide
+      await tester.pumpAndSettle();
+      expect(find.text('1/10'), findsOneWidget);
+      await tester.drag(find.byType(HomeIssuesBar), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2/10'), findsOneWidget);
+      final position = tester.getRect(find.text('2/10'));
+      expect(position.overlaps(tester.getRect(find.widgetWithText(TextButton, 'Show Me'))), isFalse);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('grows so that a long message is never cut off', (tester) async {
@@ -313,7 +409,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(height(), greaterThan(before));
       final text = tester.renderObject<RenderParagraph>(
-          find.descendant(of: find.textContaining('budget allocations'), matching: find.byType(RichText)));
+          find.descendant(of: find.textContaining('allocations exceed'), matching: find.byType(RichText)));
       expect(text.didExceedMaxLines, isFalse);
       expect(tester.takeException(), isNull);
     });
@@ -332,27 +428,10 @@ void main() {
       expect(s.app.isDefaultRange, isTrue);
     });
 
-    testWidgets('each button opens its own screen', (tester) async {
+    testWidgets('the bar goes away once all is fixed', (tester) async {
       final s = _Server()..accounts = [_json('HDFC', '100', {'Food': '-5', 'Fuel': '105'})];
       await s.open(tester);
-      await tester.tap(find.text('Move Funds'));
-      await tester.pumpAndSettle();
-      expect(tester.widget<MoveFundsScreen>(find.byType(MoveFundsScreen)).budgetId, 'Food');
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
-      s.accounts = [_json('HDFC', '100', {'Food': '600'})];
-      await s.app.refreshAll();
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Fix Budgets'));
-      await tester.pumpAndSettle();
-      expect(find.byType(MoveFundsScreen), findsOneWidget);
-      // Only the budget to take it from is left to pick
-      expect(find.widgetWithText(FilledButton, 'Move ₹500'), findsOneWidget);
-      expect(find.text('Select'), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
+      expect(find.byType(HomeIssuesBar), findsOneWidget);
       s.accounts = [_json('HDFC', '1', {})];
       await s.app.refreshAll();
       await tester.pumpAndSettle();
@@ -429,6 +508,8 @@ void main() {
       s.draftCount = 3;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2)); // nothing was loaded before
       await tester.pumpAndSettle();
       expect(find.textContaining('3 drafts pending'), findsOneWidget);
       expect(s.accountLoads, loads + 1);

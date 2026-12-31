@@ -76,13 +76,16 @@ class _CalculateAmountSheetState extends State<_CalculateAmountSheet> {
     final swap = hasResult && (needed > 0) != _forTo;
     final amount = exactRupees((needed ?? 0).abs());
 
+    final nameStyle =
+        TextStyle(color: cs.primary, fontWeight: FontWeight.w700);
+
     final String result;
     if (needed == null) {
       result = 'It has ${exactRupees(_fund.paise)} now.';
     } else if (needed == 0) {
       result = 'It already has this much.';
     } else {
-      result = 'You need to ${needed > 0 ? 'receive' : 'send'} $amount'
+      result = 'You need to ${needed > 0 ? 'add' : 'send'} $amount'
           '${swap ? ', so From and To will swap' : ''}.';
     }
 
@@ -110,10 +113,17 @@ class _CalculateAmountSheetState extends State<_CalculateAmountSheet> {
             ),
             const SizedBox(height: 12),
           ],
-          Text(
-            'How much should ${_fund.name} have in ${widget.accountName}?',
+          Text.rich(
+            TextSpan(
+              text: 'Expected final balance in ',
+              children: [
+                TextSpan(text: _fund.name, style: nameStyle),
+                const TextSpan(text: ' in '),
+                TextSpan(text: widget.accountName, style: nameStyle),
+              ],
+            ),
             style: theme.textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
+                ?.copyWith(fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 12),
           TextField(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -13,7 +15,6 @@ import 'budget_tab.dart';
 import 'accounts_tab.dart';
 import 'home_issues.dart';
 import 'home_issues_bar.dart';
-import 'move_funds_screen.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // HomeScreen — shell: owns ONLY the Banking/Investments global toggle and
@@ -212,6 +213,18 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   /// Set to an account id to make the Accounts tab scroll to its card.
   final _accountToShow = ValueNotifier<String?>(null);
 
+  /// The same for a budget on the Budgets tab, which then opens its accounts.
+  final _budgetToShow = ValueNotifier<String?>(null);
+
+  // The messages come a little after everything else, to be noticed.
+  static const _issuesDelay = Duration(seconds: 2);
+  Timer? _issuesTimer;
+  bool _showIssues = false;
+
+  /// The dismissed messages by their key. Each comes back after a while.
+  static const _dismissedFor = Duration(minutes: 10);
+  final _dismissed = <String, ({DateTime at, Timer timer})>{};
+
   @override
   void initState() {
     super.initState();
@@ -230,11 +243,30 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       context.read<AppController>().checkForNewDrafts();
+      // The timers may not have run in the background.
+      final now = DateTime.now();
+      for (final e in _dismissed.entries.toList()) {
+        if (now.difference(e.value.at) >= _dismissedFor) _undoDismiss(e.key);
+      }
     }
+  }
+
+  void _dismiss(HomeIssue issue) {
+    final timer = Timer(_dismissedFor, () => _undoDismiss(issue.key));
+    setState(() => _dismissed[issue.key] = (at: DateTime.now(), timer: timer));
+  }
+
+  void _undoDismiss(String key) {
+    setState(() => _dismissed.remove(key)?.timer.cancel());
   }
 
   @override
   void dispose() {
+    _issuesTimer?.cancel();
+    for (final d in _dismissed.values) {
+      d.timer.cancel();
+    }
+    _budgetToShow.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _homeSubTab.dispose();
     _accountToShow.dispose();
@@ -280,21 +312,27 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     _homeSubTab.animateTo(1);
   }
 
+  void _showIssue(HomeIssue issue) {
+    if (issue.budgetId == null) return _showAccount(issue.accountId);
+    _budgetToShow.value = issue.budgetId;
+    _homeSubTab.animateTo(0);
+  }
+
   void _onIssueAction(HomeIssue issue) {
     switch (issue.action) {
       case HomeIssueAction.settleDrafts:
       case HomeIssueAction.settleDraftsFirst:
         _openDrafts();
-      case HomeIssueAction.moveFunds:
-      case HomeIssueAction.fixBudgets:
-        showMoveFunds(context, issue.account!, issue.budgetId);
+      case HomeIssueAction.adjustFunds:
+      case HomeIssueAction.fixAllocations:
+        _showIssue(issue);
       case HomeIssueAction.addTransaction:
       case HomeIssueAction.uploadStatement:
         Navigator.of(context).push<void>(
           MaterialPageRoute<void>(
             builder: (_) => TransactionsScreen(
               initialTab: 0,
-              draftAccountId: issue.account!.id,
+              draftAccountId: issue.accountId,
             ),
           ),
         );
@@ -307,7 +345,18 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
     final draftCount = app.draftCount;
-    final issues = findHomeIssues(app.accounts, draftCount);
+    final allIssues = findHomeIssues(app.accounts, draftCount);
+    final issues = [
+      if (_showIssues)
+        for (final i in allIssues)
+          if (!_dismissed.containsKey(i.key)) i,
+    ];
+    if (!app.loading && (app.accounts.isNotEmpty || allIssues.isNotEmpty)) {
+      _issuesTimer ??= Timer(
+        _issuesDelay,
+        () => setState(() => _showIssues = true),
+      );
+    }
 
     return Scaffold(
       appBar: _buildAppBar(),
@@ -321,17 +370,28 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
                 child: TabBarView(
                   controller: _homeSubTab,
                   children: [
-                    BudgetTab(onShowAccount: _showAccount),
+                    BudgetTab(
+                      budgetToShow: _budgetToShow,
+                      onShowAccounts: () => _showAccount(null),
+                    ),
                     AccountsTab(accountToShow: _accountToShow),
                   ],
                 ),
               ),
-              if (issues.isNotEmpty)
-                HomeIssuesBar(
-                  issues: issues,
-                  onAction: _onIssueAction,
-                  onAccountTap: _showAccount,
-                ),
+              // Slides in and out
+              AnimatedSize(
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeInOut,
+                alignment: Alignment.topCenter,
+                child: issues.isEmpty
+                    ? const SizedBox(width: double.infinity)
+                    : HomeIssuesBar(
+                        issues: issues,
+                        onAction: _onIssueAction,
+                        onShow: _showIssue,
+                        onDismiss: _dismiss,
+                      ),
+              ),
             ],
           ),
           // ── 1: Reports ────────────────────────────────────────────────

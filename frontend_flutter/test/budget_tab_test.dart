@@ -5,19 +5,21 @@ import 'package:finapp/data/api_client.dart';
 import 'package:finapp/state/app_controller.dart';
 import 'package:finapp/ui/home/budget_detail_screen.dart';
 import 'package:finapp/ui/home/budget_tab.dart';
+import 'package:finapp/ui/home/move_funds_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
-/// Opens the tab with one budget. [amounts] is what each account has in it.
-/// Returns the accounts that were asked to be shown.
-Future<List<String?>> _open(
+/// Opens the tab with one budget. [amounts] is what each account has in it, and
+/// changes with a move. Returns how often the Accounts tab was asked for.
+Future<int Function()> _open(
   WidgetTester tester, {
   required Size size,
-  required String available,
   required Map<String, String> amounts,
+  String balance = '500000',
+  String? other, // what another budget has in each account
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -25,15 +27,27 @@ Future<List<String?>> _open(
   tester.platformDispatcher.textScaleFactorTestValue = 0.6;
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   final app = AppController(
-      apiClient: ApiClient(httpClient: MockClient((request) async => http.Response(
+      apiClient: ApiClient(httpClient: MockClient((request) async {
+        if (request.url.pathSegments.last == 'reallocate') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final account = request.url.pathSegments[2];
+          for (final s in body['sources'] as List) {
+            amounts[account] =
+                '${double.parse(amounts[account]!) - double.parse(s['deductAmount'] as String)}';
+          }
+          if (body['targetBudgetId'] != null) amounts[account] = body['targetNewAmount'] as String;
+          return http.Response('{"success": true}', 200);
+        }
+        return http.Response(
           jsonEncode(request.url.path == '/api/accounts/'
               ? {
                   'accounts': [
                     for (final e in amounts.entries)
                       {
-                        'id': e.key, 'name': e.key, 'totalBalance': '500000', 'version': 1,
+                        'id': e.key, 'name': e.key, 'totalBalance': balance, 'version': 1,
                         'allocations': [
                           {'budgetId': 'M', 'budgetName': 'Monthly', 'amount': e.value},
+                          if (other != null) {'budgetId': 'O', 'budgetName': 'Other', 'amount': other},
                         ],
                       },
                   ],
@@ -42,38 +56,38 @@ Future<List<String?>> _open(
                   'budgets': [
                     {
                       'id': 'M', 'name': 'Monthly', 'resetType': 'manual', 'estimated': '65912.99',
-                      'spent': '12345.67', 'fundsAvailable': available,
+                      'spent': '12345.67', 'fundsAvailable': '${amounts.values.fold(0.0, (s, v) => s + double.parse(v))}',
                       'version': 1, 'categories': [],
                     },
                   ],
                 }),
-          200))));
+          200);
+      })));
   await app.refreshAccountsBudgets();
-  final shown = <String?>[];
+  var shown = 0;
   await tester.pumpWidget(ChangeNotifierProvider.value(
     value: app,
     child: MaterialApp(
       theme: buildFinappTheme(),
-      home: Scaffold(body: BudgetTab(onShowAccount: shown.add)),
+      home: Scaffold(body: BudgetTab(budgetToShow: ValueNotifier(null), onShowAccounts: () => shown++)),
     ),
   ));
   await tester.pumpAndSettle();
-  return shown;
+  return () => shown;
 }
 
 void main() {
   testWidgets('a budget card fits on a narrow screen', (tester) async {
     await _open(tester,
-        size: const Size(280, 600), available: '-112453.73', amounts: {'HDFC': '-112453.73'});
+        size: const Size(280, 600), amounts: {'HDFC': '-112453.73'});
     expect(tester.takeException(), isNull);
     expect(find.text('-1.12L'), findsOneWidget);
     expect(find.text('1 account'), findsOneWidget);
   });
 
   group('accounts of a budget', () {
-    Future<List<String?>> open(WidgetTester tester) => _open(tester,
+    Future<int Function()> open(WidgetTester tester) => _open(tester,
         size: const Size(400, 800),
-        available: '900.50',
         amounts: {'HDFC': '1000.50', 'Axis': '0.00', 'Wallet': '-100'});
 
     testWidgets('only the button opens them, the rest opens the budget', (tester) async {
@@ -106,16 +120,140 @@ void main() {
       }
     });
 
-    testWidgets('an account opens at its card, the button opens the tab', (tester) async {
+    Finder inSheet(String text) =>
+        find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> move(WidgetTester tester, String amount) async {
+      await tester.enterText(find.byType(TextField), amount);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Move ₹$amount'));
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+      expect(find.byType(MoveFundsScreen), findsNothing);
+    }
+
+    testWidgets('Go to Accounts closes them', (tester) async {
       final shown = await open(tester);
-      for (final text in ['Wallet', 'Go to Accounts']) {
-        await tester.tap(find.text('2 accounts'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(text));
-        await tester.pumpAndSettle();
-        expect(find.byType(BottomSheet), findsNothing);
-      }
-      expect(shown, ['Wallet', null]);
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Go to Accounts'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(shown(), 1);
+    });
+
+    testWidgets('the budget itself has the same button', (tester) async {
+      final shown = await open(tester);
+      await tap(tester, find.text('Spent'));
+      expect(find.text('Reallocate Funds'), findsNothing);
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Adjust').first);
+      await move(tester, '500');
+      expect(inSheet('₹1,500.50'), findsOneWidget);
+      await tester.tapAt(const Offset(200, 200)); // below the success message
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(BudgetDetailScreen), findsOneWidget);
+      expect(find.text('1.4k'), findsOneWidget);
+
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Go to Accounts'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(BudgetDetailScreen), findsNothing);
+      expect(shown(), 1);
+    });
+
+    testWidgets('adjusting one comes back to the new amounts', (tester) async {
+      await open(tester);
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Wallet')); // the line, not only its button
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Adjust').first);
+      expect(tester.widget<MoveFundsScreen>(find.byType(MoveFundsScreen)).budgetId, 'M');
+      await move(tester, '500');
+      expect(inSheet('₹1,500.50'), findsOneWidget);
+      expect(inSheet('₹1,400.50'), findsOneWidget); // the total
+
+      // At zero it stays in the list
+      await tap(tester, find.text('Adjust').last);
+      await move(tester, '100');
+      expect(inSheet('Wallet'), findsOneWidget);
+      expect(inSheet('₹0'), findsOneWidget);
+    });
+
+    testWidgets('another account can be added, until all are there', (tester) async {
+      await open(tester);
+      await tap(tester, find.text('2 accounts'));
+      await tap(tester, find.text('Add another account'));
+      expect(find.text('Adjust from unallocated'), findsOneWidget); // no other budgets
+      await tap(tester, find.text('Axis'));
+      await move(tester, '250');
+      expect(inSheet('Axis'), findsOneWidget);
+      expect(inSheet('₹250'), findsOneWidget);
+      expect(find.text('Add another account'), findsNothing);
+    });
+
+    testWidgets('a budget without any asks for the first', (tester) async {
+      await _open(tester, size: const Size(400, 800), amounts: {'HDFC': '0.00', 'Axis': '0'});
+      await tap(tester, find.text('Add funds'));
+      expect(find.textContaining('No allocations yet'), findsOneWidget);
+      expect(find.text('Adjust'), findsNothing);
+      await tap(tester, find.text('Add account'));
+      await tap(tester, find.text('HDFC'));
+      await move(tester, '300');
+      expect(inSheet('HDFC'), findsOneWidget);
+      expect(inSheet('₹300'), findsNWidgets(2));
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pumpAndSettle();
+      expect(find.text('1 account'), findsOneWidget);
+    });
+
+    for (final (balance, sources) in [
+      ('700', 'Adjust from other budgets'),
+      ('900', 'Adjust from unallocated or other budgets'),
+    ]) {
+      testWidgets('an account to add says: $sources', (tester) async {
+        await _open(tester,
+            size: const Size(400, 800), balance: balance, amounts: {'HDFC': '0'}, other: '700');
+        await tap(tester, find.text('Add funds'));
+        await tap(tester, find.text('Add account'));
+        expect(find.text(sources), findsOneWidget);
+        // An amount could be taken for the balance
+        expect(find.descendant(of: find.byType(BottomSheet).last, matching: find.textContaining('₹')),
+            findsNothing);
+        await tap(tester, find.text('HDFC'));
+        expect(find.byType(MoveFundsScreen), findsOneWidget);
+      });
+    }
+
+    testWidgets('an account without any money cannot be added', (tester) async {
+      await _open(tester, size: const Size(400, 800), balance: '0', amounts: {'HDFC': '0'});
+      await tap(tester, find.text('Add funds'));
+      await tap(tester, find.text('Add account'));
+      expect(find.text('Nothing to move'), findsOneWidget);
+      await tap(tester, find.text('HDFC'));
+      expect(find.byType(MoveFundsScreen), findsNothing);
+    });
+
+    testWidgets('amounts that add up to zero are still accounts', (tester) async {
+      await _open(tester, size: const Size(400, 800), amounts: {'HDFC': '500', 'Axis': '-500'});
+      expect(find.text('2 accounts'), findsOneWidget);
+      expect(find.text('Add funds'), findsNothing);
+    });
+
+    testWidgets('Unallocated has them too, and gives from there', (tester) async {
+      await _open(tester,
+          size: const Size(400, 800), balance: '1000', amounts: {'HDFC': '400', 'Axis': '1000'});
+      await tap(tester, find.text('Unallocated'));
+      expect(inSheet('HDFC'), findsOneWidget);
+      expect(inSheet('₹600'), findsNWidgets(2));
+      expect(inSheet('Axis'), findsNothing); // all of it is in the budget
+      expect(find.textContaining('Add another'), findsNothing);
+      await tap(tester, find.text('Adjust'));
+      expect(find.descendant(of: find.byKey(const ValueKey('from')), matching: find.text('Unallocated')),
+          findsOneWidget);
     });
   });
 }

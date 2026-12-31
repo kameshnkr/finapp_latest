@@ -8,6 +8,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'account_edit_sheet.dart';
+import 'budget_accounts_sheet.dart';
 import 'budget_editor_sheet.dart';
 import 'move_funds_screen.dart';
 
@@ -30,8 +31,11 @@ class _AccountsTabState extends State<AccountsTab> {
   void initState() {
     super.initState();
     widget.accountToShow.addListener(_showAccount);
-    // Usually set just before this tab is opened.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _showAccount());
+    // Usually set just before this tab is opened. Starts once it is, so that
+    // it can be followed.
+    if (widget.accountToShow.value != null) {
+      Future<void>.delayed(kTabScrollDuration, _showAccount);
+    }
   }
 
   @override
@@ -52,7 +56,7 @@ class _AccountsTabState extends State<AccountsTab> {
     Scrollable.of(card).position.ensureVisible(
           card.findRenderObject()!,
           alignment: 0.05,
-          duration: const Duration(milliseconds: 350),
+          duration: const Duration(milliseconds: 500),
           curve: Curves.easeInOut,
         );
     setState(() => _highlightedId = id);
@@ -148,22 +152,12 @@ class _AccountCardState extends State<_AccountCard> {
   bool _expanded = false;
 
   @override
-  void didUpdateWidget(_AccountCard old) {
-    super.didUpdateWidget(old);
-    // Opened from a message or a budget, which may be one of the hidden ones.
-    if (widget.highlighted && !old.highlighted) _expanded = true;
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final a = widget.account;
     final budgets = _expanded ? a.allocations : _mainBudgets(a.allocations);
     final balance = double.tryParse(a.totalBalance) ?? 0;
-
-    final unallocated = a.allocations
-        .fold(toPaise(a.totalBalance), (left, x) => left - toPaise(x.amount));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -234,7 +228,10 @@ class _AccountCardState extends State<_AccountCard> {
               const SizedBox(height: 4),
               _FundRow(
                 name: 'Unallocated',
-                amount: unallocated / 100,
+                amount: unallocatedIn(a) / 100,
+                // With a negative balance, that is what has to be fixed
+                highlighted:
+                    widget.highlighted && balance >= 0 && unallocatedIn(a) < 0,
                 isBudget: false,
                 onTap: () => showMoveFunds(context, a, null),
               ),
@@ -368,13 +365,14 @@ class _TypeBadge extends StatelessWidget {
   }
 }
 
-/// One part of the balance. Opens Move Funds.
+/// One part of the balance. All of it opens Adjust Funds, not only the icon.
 class _FundRow extends StatelessWidget {
   const _FundRow({
     required this.name,
     required this.amount,
     required this.onTap,
     this.isBudget = true,
+    this.highlighted = false,
   });
 
   final String name;
@@ -383,6 +381,7 @@ class _FundRow extends StatelessWidget {
 
   /// The unallocated money has a hollow dot instead of a filled one.
   final bool isBudget;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -392,8 +391,12 @@ class _FundRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadii.sm),
-      child: Padding(
+      child: Ink(
         padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: highlighted ? AppColors.loss.withAlpha(28) : null,
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+        ),
         child: Row(
           children: [
             Container(
@@ -428,7 +431,14 @@ class _FundRow extends StatelessWidget {
                 color: amount < 0 ? AppColors.loss : cs.onSurface,
               ),
             ),
-            Icon(Icons.chevron_right_rounded, size: 16, color: dotColor),
+            const SizedBox(width: 10),
+            Icon(
+              Icons.tune,
+              size: 15,
+              color: cs.primary,
+              semanticLabel: 'Adjust',
+            ),
+            const SizedBox(width: 4),
           ],
         ),
       ),

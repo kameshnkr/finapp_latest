@@ -1,11 +1,12 @@
 import '../../data/models/models.dart';
 import '../../utils/amount_formatter.dart';
+import 'budget_accounts_sheet.dart';
 
 enum HomeIssueAction {
   settleDrafts('Settle Drafts'),
   settleDraftsFirst('Settle Drafts First'),
-  moveFunds('Move Funds'),
-  fixBudgets('Fix Budgets'),
+  adjustFunds('Adjust Funds'),
+  fixAllocations('Fix Allocations'),
   addTransaction('Add Transaction'),
   uploadStatement('Upload Statement');
 
@@ -13,171 +14,155 @@ enum HomeIssueAction {
   final String label;
 }
 
-/// A message with the part that links to an account, if any, kept apart.
-typedef IssueText = ({String before, String link, String after});
+/// A message in parts, as the names in it are bold.
+typedef IssueText = List<({String text, bool isName})>;
 
 /// Something the user should fix, shown in the bar on the home screen.
 class HomeIssue {
   const HomeIssue(
     this.text, {
+    required this.key,
     required this.action,
-    this.account,
+    this.accountId,
     this.budgetId,
   });
 
   final IssueText text;
 
+  /// The same for the same problem, also when its message changes.
+  final String key;
   final HomeIssueAction action;
 
-  /// The account the message links to. The one furthest below zero when the
-  /// message is about several.
-  final AccountDto? account;
+  /// What it is about: an account, a budget, or neither.
+  final String? accountId;
   final String? budgetId;
 
-  String get message => '${text.before}${text.link}${text.after}';
+  String get message => text.map((p) => p.text).join();
+
+  /// Whether to offer going to the account or budget. Adjust Funds and Fix
+  /// Allocations already do that.
+  bool get canShow =>
+      (accountId ?? budgetId) != null &&
+      action != HomeIssueAction.adjustFunds &&
+      action != HomeIssueAction.fixAllocations;
 }
 
-IssueText _plain(String text) => (before: text, link: '', after: '');
+({String text, bool isName}) _name(String text) => (text: text, isName: true);
+({String text, bool isName}) _plain(String text) => (text: text, isName: false);
 
-IssueText _append(IssueText text, String more) => (
-      before: text.before,
-      link: text.link,
-      after: '${text.after} $more',
-    );
-
-/// Pending drafts first, then everything that is negative.
+/// Pending drafts first, then accounts, then budgets, each with the one
+/// furthest below zero first.
 ///
 /// Settling drafts can clear a negative amount by itself, so while there are
-/// drafts the negatives are one message that also leads to the drafts.
+/// drafts that comes before fixing it.
 List<HomeIssue> findHomeIssues(List<AccountDto> accounts, int draftCount) {
-  final negatives = [for (final a in accounts) ..._negativesOf(a)]
-    ..sort((a, b) => b.paise.compareTo(a.paise));
-
-  if (draftCount == 0) {
-    return [
-      for (final n in negatives)
-        HomeIssue(
-          _append(n.problem, n.fix),
-          action: n.action,
-          account: n.account,
-          budgetId: n.budgetId,
-        ),
-    ];
-  }
-  return [
-    HomeIssue(
-      _plain(draftCount == 1
-          ? '1 draft pending. Settle it to see your latest balances.'
-          : '$draftCount drafts pending. Settle them to see your latest balances.'),
-      action: HomeIssueAction.settleDrafts,
-    ),
-    if (negatives.isNotEmpty)
+  HomeIssue issue(
+    IssueText problem,
+    String fix,
+    HomeIssueAction action, {
+    required String key,
+    String? accountId,
+    String? budgetId,
+  }) =>
       HomeIssue(
-        _append(_summary(negatives), 'Settling drafts may fix this.'),
-        action: HomeIssueAction.settleDraftsFirst,
-        account: negatives.first.account,
-      ),
-  ];
-}
+        [
+          ...problem,
+          _plain(draftCount > 0 ? ' Settling drafts may fix it.' : ' $fix'),
+        ],
+        key: key,
+        action: draftCount > 0 ? HomeIssueAction.settleDraftsFirst : action,
+        accountId: accountId,
+        budgetId: budgetId,
+      );
 
-typedef _Negative = ({
-  /// How far below zero, for sorting.
-  int paise,
-  IssueText problem,
-  String fix,
-  HomeIssueAction action,
-  AccountDto account,
-  String? budgetId,
-  String? budgetName,
-});
-
-List<_Negative> _negativesOf(AccountDto account) {
-  final balance = toPaise(account.totalBalance);
-  if (balance < 0) {
-    // Its budgets can't be fixed by moving funds until this is, so they are
-    // left out.
-    return [
-      (
-        paise: -balance,
-        problem: (
-          before: '',
-          link: account.name,
-          after: ' balance is negative (${_rupees(balance)}).',
+  final accountIssues = <({int paise, HomeIssue issue})>[];
+  final budgets = <String, _NegativeBudget>{};
+  for (final a in accounts) {
+    final balance = toPaise(a.totalBalance);
+    if (balance < 0) {
+      // Its allocations exceed it as well, and can't be fixed until this is,
+      // so that is left out.
+      accountIssues.add((
+        paise: balance,
+        issue: issue(
+          [_name(a.name), _plain(' balance is negative.')],
+          a.isCash
+              ? 'Add a transaction to correct it.'
+              : 'Upload the latest statement to correct it.',
+          a.isCash
+              ? HomeIssueAction.addTransaction
+              : HomeIssueAction.uploadStatement,
+          key: 'balance:${a.id}',
+          accountId: a.id,
         ),
-        fix: account.isCash
-            ? 'Add a transaction to correct it.'
-            : 'Upload the latest statement to correct it.',
-        action: account.isCash
-            ? HomeIssueAction.addTransaction
-            : HomeIssueAction.uploadStatement,
-        account: account,
-        budgetId: null,
-        budgetName: null,
-      ),
-    ];
+      ));
+      continue;
+    }
+    final unallocated = unallocatedIn(a);
+    if (unallocated < 0) {
+      accountIssues.add((
+        paise: unallocated,
+        issue: issue(
+          [_name(a.name), _plain(' allocations exceed its balance.')],
+          'Reduce them to match.',
+          HomeIssueAction.fixAllocations,
+          key: 'allocations:${a.id}',
+          accountId: a.id,
+        ),
+      ));
+    }
+    for (final x in a.allocations) {
+      final paise = toPaise(x.amount);
+      if (paise >= 0) continue;
+      (budgets[x.budgetId] ??= _NegativeBudget(x.budgetId, x.budgetName))
+        ..paise += paise
+        ..accountNames.add(a.name);
+    }
   }
 
-  final unallocated =
-      account.allocations.fold(balance, (left, a) => left - toPaise(a.amount));
+  accountIssues.sort((a, b) => a.paise.compareTo(b.paise));
+  final negativeBudgets = budgets.values.toList()
+    ..sort((a, b) => a.paise.compareTo(b.paise));
+
   return [
-    if (unallocated < 0)
-      (
-        paise: -unallocated,
-        problem: (
-          before: '',
-          link: account.name,
-          after: "'s budget allocations exceed its total balance "
-              'by ${_rupees(-unallocated)}.',
-        ),
-        fix: 'Reduce one to match.',
-        action: HomeIssueAction.fixBudgets,
-        account: account,
-        budgetId: null,
-        budgetName: null,
+    if (draftCount > 0)
+      HomeIssue(
+        [
+          _plain(draftCount == 1
+              ? '1 draft pending. Settle it to see your latest balances.'
+              : '$draftCount drafts pending. Settle them to see your latest balances.'),
+        ],
+        key: 'drafts',
+        action: HomeIssueAction.settleDrafts,
       ),
-    for (final a in account.allocations)
-      if (toPaise(a.amount) < 0)
-        (
-          paise: -toPaise(a.amount),
-          problem: (
-            before: '${a.budgetName} is negative '
-                '(${_rupees(toPaise(a.amount))}) in the ',
-            link: account.name,
-            // Not "the Union Account account"
-            after: account.name.trim().toLowerCase().endsWith('account')
-                ? '.'
-                : ' account.',
-          ),
-          fix: unallocated + toPaise(a.amount) >= 0
-              ? 'Add money from Unallocated.'
-              : 'Add money from another budget.',
-          action: HomeIssueAction.moveFunds,
-          account: account,
-          budgetId: a.budgetId,
-          budgetName: a.budgetName,
-        ),
+    for (final a in accountIssues) a.issue,
+    for (final b in negativeBudgets)
+      issue(
+        [
+          _name(b.name),
+          _plain(' is negative in '),
+          if (b.accountNames.length == 1)
+            _name(b.accountNames.single)
+          else
+            _plain('${b.accountNames.length} accounts'),
+          _plain('.'),
+        ],
+        'Adjust funds to fix it.',
+        HomeIssueAction.adjustFunds,
+        key: 'budget:${b.id}',
+        budgetId: b.id,
+      ),
   ];
 }
 
-IssueText _summary(List<_Negative> negatives) {
-  if (negatives.length == 1) return negatives.single.problem;
-  if (negatives.any((n) => n.budgetId == null)) {
-    return (
-      before: '',
-      link: '${negatives.length} balances',
-      after: ' are negative.',
-    );
-  }
-  final budgets = {for (final n in negatives) n.budgetId};
-  return budgets.length == 1
-      ? (
-          before: '${negatives.first.budgetName} is negative in ',
-          link: '${negatives.length} accounts',
-          after: '.',
-        )
-      : (before: '', link: '${budgets.length} budgets', after: ' are negative.');
-}
+/// A budget with the accounts it is negative in.
+class _NegativeBudget {
+  _NegativeBudget(this.id, this.name);
 
-/// The word joiner (U+2060) keeps the minus sign on the same line as the amount.
-String _rupees(int paise) =>
-    '${paise < 0 ? '-\u2060' : ''}₹${compactAmount(paise.abs() / 100)}';
+  final String id;
+  final String name;
+  final accountNames = <String>[];
+
+  /// Below zero, all of them together.
+  int paise = 0;
+}
