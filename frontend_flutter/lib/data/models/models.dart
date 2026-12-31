@@ -14,6 +14,7 @@ class AccountDto {
     required this.totalBalance,
     required this.version,
     this.accountType = 'bank',
+    this.lastStatementDate,
     this.allocations = const [],
   });
 
@@ -24,6 +25,9 @@ class AccountDto {
 
   /// 'bank' gets its transactions from statements, 'cash' from manual entries.
   final String accountType;
+
+  /// The day of the latest transaction from a statement, null without any.
+  final DateTime? lastStatementDate;
   final List<AllocationDto> allocations;
 
   bool get isCash => accountType == 'cash';
@@ -38,6 +42,7 @@ class AccountDto {
       totalBalance: j['totalBalance'] as String,
       version: j['version'] as int,
       accountType: j['accountType'] as String? ?? 'bank',
+      lastStatementDate: DateTime.tryParse(j['lastStatementDate'] as String? ?? ''),
       allocations: allocs,
     );
   }

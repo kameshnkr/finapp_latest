@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
+import '../../core/date_utils.dart';
 import '../../data/api_client.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../utils/period_labels.dart';
 import 'account_choices.dart';
 import 'pdf_password_sheet.dart';
 import 'transaction_flow_screens.dart';
@@ -203,7 +205,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
       if (job.status == 'COMPLETED') {
         _pollTimer?.cancel();
-        await app.refreshTransactions();
+        await app.refreshAll(); // the accounts too, for their last statement date
         setState(() {
           _stage = _UploadStage.completed;
           _result = job.result;
@@ -325,7 +327,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
         createAccountBalanceDummy: _acctReconcileChoice == true,
       );
       if (!mounted) return;
-      await app.refreshTransactions();
+      await app.refreshAll();
       final job = await app.api.getStatementStatus(_jobId);
       if (!mounted) return;
       setState(() {
@@ -411,6 +413,13 @@ class _StatementUploadPageState extends State<StatementUploadPage>
                         letterSpacing: 0.5,
                       ),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  'Transactions added earlier will be auto-skipped',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                ),
                 const SizedBox(height: 10),
 
                 // Account list
@@ -459,7 +468,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
               const SizedBox(height: 8),
               Center(
                 child: Text(
-                  'PDF format · max 20 MB',
+                  'PDF format · max 10 pages, 200 KB',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -956,19 +965,36 @@ class _AccountTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    account.name,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w500,
-                        ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              account.name,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyLarge
+                                  ?.copyWith(fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                          // Up here, to leave the full width to the hint
+                          if (isSelected)
+                            Icon(Icons.check_circle_rounded,
+                                color: cs.primary, size: 20)
+                          else
+                            Icon(Icons.radio_button_unchecked,
+                                color: cs.outlineVariant, size: 20),
+                        ],
+                      ),
+                      if (!account.isCash) ...[
+                        const SizedBox(height: 2),
+                        _StatementPeriodHint(lastDate: account.lastStatementDate),
+                      ],
+                    ],
                   ),
                 ),
-                if (isSelected)
-                  Icon(Icons.check_circle_rounded,
-                      color: cs.primary, size: 20)
-                else
-                  Icon(Icons.radio_button_unchecked,
-                      color: cs.outlineVariant, size: 20),
               ],
             ),
           ),
@@ -1209,6 +1235,61 @@ class _FileCleanupHint extends StatelessWidget {
 }
 
 // ── Latest statement toggle ───────────────────────────────────────────────────
+
+/// From when to download the statement: the day before the last transaction
+/// there is, to be safe, or only this month when that is long ago, to not get
+/// months of drafts to settle.
+class _StatementPeriodHint extends StatelessWidget {
+  const _StatementPeriodHint({required this.lastDate});
+
+  final DateTime? lastDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final now = DateTime.now();
+    final last = lastDate;
+    final isActive =
+        last != null && !last.isBefore(DateTime(now.year, now.month - 2, now.day));
+    final period = isActive
+        ? '${shortDate(DateTime(last.year, last.month, last.day - 1))} – Today'
+        : 'This month';
+    final style = theme.textTheme.bodySmall
+        ?.copyWith(color: cs.onSurfaceVariant, letterSpacing: 0);
+
+    // Shrinks on narrow screens rather than breaking the period in two
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            last == null
+                ? 'No statements yet'
+                : 'Last recorded transaction: ${formatDate(apiDate(last))}',
+            style: style,
+          ),
+          const SizedBox(height: 2),
+          Text.rich(
+            TextSpan(
+              text: 'Recommended upload: ',
+              children: [
+                TextSpan(
+                  text: period,
+                  // Not blue, which would look like a link
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+            style: style,
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _LatestStatementToggle extends StatelessWidget {
   const _LatestStatementToggle({

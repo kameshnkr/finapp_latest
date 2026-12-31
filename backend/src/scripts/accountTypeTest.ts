@@ -77,6 +77,25 @@ async function main(): Promise<void> {
   const bankUpload = await outcome(() => upload(bank)).catch((e: Error) => e.message);
   check("bank gets as far as opening the file", bankUpload.includes("no-such-statement"), true);
 
+  console.log("\nLast statement date");
+  const lastDate = async (id: string) => (await find(id)).lastStatementDate;
+  const addRow = (id: string, date: string) =>
+    txRepo.insertStatementDrafts(pool, user, BigInt(id), [{
+      direction: "debit", amount: "1", description: "x", descriptionReadable: null, transactionDate: date,
+      statementSeq: 0, balanceAfter: null, fingerprint: `${EMAIL}_${id}_${date}`,
+    }]);
+  const dated = (await createAccount(user, "Dated")).id;
+  check("none without a statement, manual entries don't count", [await lastDate(dated), await lastDate(cash)], [null, null]);
+  await addRow(dated, "2026-03-25");
+  await addRow(dated, "2026-02-10");
+  check("the latest one, also after an older upload", await lastDate(dated), "2026-03-25");
+  await addRow(dated, "2099-01-01");
+  check("not one in the future", await lastDate(dated), "2026-03-25");
+  const rows = await pool.query<{ id: string }>("SELECT id::text FROM transactions WHERE account_id = $1", [dated]);
+  await settleDrafts(user, rows.rows.map((r) => BigInt(r.id)), "expense", null, null);
+  check("the same once settled", await lastDate(dated), "2026-03-25");
+  check("other accounts keep theirs", await lastDate(bank), null);
+
   console.log("\nChanging the type");
   await setType(bank, "cash");
   const pending = await draft(bank);

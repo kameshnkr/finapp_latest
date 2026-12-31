@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:finapp/core/app_theme.dart';
+import 'package:finapp/core/date_utils.dart';
 import 'package:finapp/data/api_client.dart';
 import 'package:finapp/state/app_controller.dart';
 import 'package:finapp/ui/home/account_edit_sheet.dart';
@@ -10,6 +11,7 @@ import 'package:finapp/ui/transactions/add_draft_page.dart';
 import 'package:finapp/ui/transactions/statement_upload_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
 import 'package:finapp/ui/widgets/account_type_picker.dart';
+import 'package:finapp/utils/period_labels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -22,7 +24,8 @@ const _useManual = "Cash accounts don't have statements. Use Manual.";
 /// [accounts] maps a name (also the id) to its type. Returns what was
 /// created or saved.
 Future<List<Map<String, dynamic>>> _open(
-    WidgetTester tester, Map<String, String> accounts, Widget screen) async {
+    WidgetTester tester, Map<String, String> accounts, Widget screen,
+    {Map<String, DateTime> lastStatements = const {}}) async {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -40,7 +43,8 @@ Future<List<Map<String, dynamic>>> _open(
         return ok({
           'accounts': [
             for (final e in accounts.entries)
-              {'id': e.key, 'name': e.key, 'totalBalance': '10', 'version': 1, 'accountType': e.value},
+              {'id': e.key, 'name': e.key, 'totalBalance': '10', 'version': 1, 'accountType': e.value,
+                'lastStatementDate': lastStatements[e.key] == null ? null : apiDate(lastStatements[e.key]!)},
           ],
         });
       case '/api/accounts/A':
@@ -105,6 +109,28 @@ void main() {
     expect(_canUpload(tester), isFalse);
     await _tap(tester, 'HDFC');
     expect(_canUpload(tester), isTrue);
+  });
+
+  testWidgets('statement: says from when to download it', (tester) async {
+    final now = DateTime.now();
+    final recent = DateTime(now.year, now.month, now.day - 40);
+    final edge = DateTime(now.year, now.month - 2, now.day);
+    final old = DateTime(now.year, now.month - 2, now.day - 1);
+    await _open(tester, {'Recent': 'bank', 'Edge': 'bank', 'Old': 'bank', 'New': 'bank', 'Wallet': 'cash'}, add,
+        lastStatements: {'Recent': recent, 'Edge': edge, 'Old': old});
+    await _tap(tester, 'Statement');
+    // All of them before an account is picked
+    expect(_canUpload(tester), isFalse);
+    for (final date in [recent, edge, old]) {
+      expect(find.text('Last recorded transaction: ${formatDate(apiDate(date))}'), findsOneWidget);
+    }
+    // The day before, to be safe
+    DateTime dayBefore(DateTime d) => DateTime(d.year, d.month, d.day - 1);
+    expect(find.text('Recommended upload: ${shortDate(dayBefore(recent))} – Today'), findsOneWidget);
+    expect(find.text('Recommended upload: ${shortDate(dayBefore(edge))} – Today'), findsOneWidget);
+    expect(find.text('Transactions added earlier will be auto-skipped'), findsOneWidget);
+    expect(find.text('No statements yet'), findsOneWidget); // not for cash
+    expect(find.text('Recommended upload: This month'), findsNWidgets(2)); // Old and New
   });
 
   testWidgets('no note when every account can be picked', (tester) async {
