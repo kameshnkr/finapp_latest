@@ -11,9 +11,11 @@ export async function listAccountsWithAllocations(userId: bigint) {
   const ids = accounts.map((a) => a.id);
   const allocs = await allocationRepo.listAllocationsForAccounts(pool, ids);
   const budgets = await budgetRepo.listBudgets(pool, userId);
+  const lastStatementDates = await accountRepo.lastStatementDates(pool, userId);
   const budgetName = new Map(budgets.map((b) => [b.id.toString(), b.name]));
   return accounts.map((a) => ({
     ...serializeAccount(a),
+    lastStatementDate: lastStatementDates.get(a.id.toString()) ?? null,
     allocations: allocs
       .filter((x) => x.account_id === a.id)
       .map((x) => ({

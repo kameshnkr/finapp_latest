@@ -39,6 +39,25 @@ export async function listAccounts(
   return r.rows;
 }
 
+/**
+ * Date (YYYY-MM-DD) of each account's latest statement transaction, settled or
+ * not. Manual entries don't count: they say nothing about what was uploaded.
+ * Dates past tomorrow (today can be tomorrow in UTC) are misread ones.
+ */
+export async function lastStatementDates(
+  pool: Db,
+  userId: bigint
+): Promise<Map<string, string>> {
+  const r = await pool.query<{ account_id: string; last_date: string }>(
+    `SELECT account_id::text, MAX(transaction_date)::text AS last_date
+     FROM transactions
+     WHERE user_id = $1 AND source = 'statement' AND transaction_date <= CURRENT_DATE + 1
+     GROUP BY account_id`,
+    [userId]
+  );
+  return new Map(r.rows.map((row) => [row.account_id, row.last_date]));
+}
+
 export async function getAccountForUser(
   pool: Db,
   userId: bigint,

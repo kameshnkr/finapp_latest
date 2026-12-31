@@ -162,7 +162,10 @@ class _TransactionsScreenState extends State<TransactionsScreen>
           controller: _tabCtrl,
           children: [
             _AddDraftContent(initialAccountId: _draftAccountId),
-            const DraftsPage(),
+            DraftsPage(
+              onAddDrafts: () => _tabCtrl.animateTo(0),
+              onViewSettled: () => _tabCtrl.animateTo(2),
+            ),
             SettledPage(initialFilters: _settledFilters),
           ],
         ),
@@ -185,14 +188,15 @@ class _AddDraftContent extends StatefulWidget {
 class _AddDraftContentState extends State<_AddDraftContent> {
   late bool _isStatement;
 
-  /// Opens on the one that can be used with the account, or with any at all.
+  /// Opens on Statement, unless only Manual can be used: for a cash account, or
+  /// when there are no others.
   @override
   void initState() {
     super.initState();
     final accounts = context.read<AppController>().accounts;
     final id = widget.initialAccountId;
     final usable = id == null ? accounts : accounts.where((a) => a.id == id);
-    _isStatement = usable.isNotEmpty && !usable.any((a) => a.isCash);
+    _isStatement = usable.isEmpty || usable.any((a) => !a.isCash);
   }
 
   @override

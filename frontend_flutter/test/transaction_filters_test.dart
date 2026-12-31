@@ -390,6 +390,7 @@ void main() {
       expect(s.draftQueries.last['accountIds'], '2');
       expect(s.app.rangeFrom.toLocal(), DateTime(DateTime.now().year - 1));
       expect(find.text('No drafts match these filters'), findsOneWidget);
+      expect(find.text('Add Drafts'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tap(tester, find.byTooltip('Clear filters'));
