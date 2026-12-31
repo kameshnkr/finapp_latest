@@ -4,7 +4,7 @@ import '../../utils/amount_formatter.dart';
 enum HomeIssueAction {
   settleDrafts('Settle Drafts'),
   settleDraftsFirst('Settle Drafts First'),
-  moveFunds('Move Funds'),
+  moveFunds('Adjust Funds'),
   fixBudgets('Fix Budgets'),
   addTransaction('Add Transaction'),
   uploadStatement('Upload Statement');

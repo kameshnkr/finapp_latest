@@ -1,33 +1,43 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
 import '../../data/models/models.dart';
+import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'budget_picker_sheet.dart';
+import 'move_funds_screen.dart';
 
-/// What one account holds for a budget.
-typedef AccountShare = ({AccountDto account, int paise});
+/// The part of the account's balance that is in no budget.
+int unallocatedIn(AccountDto account) => account.allocations.fold(
+      toPaise(account.totalBalance),
+      (left, x) => left - toPaise(x.amount),
+    );
 
-/// The accounts that hold money for the budget, or are negative in it. Every
-/// account has an amount for every budget, so the zero ones are left out.
-List<AccountShare> accountSharesOf(String budgetId, List<AccountDto> accounts) => [
-      for (final a in accounts)
-        for (final x in a.allocations)
-          if (x.budgetId == budgetId && toPaise(x.amount) != 0)
-            (account: a, paise: toPaise(x.amount)),
-    ];
+/// What the account has in the budget.
+int _budgetIn(AccountDto account, String budgetId) => account.allocations
+    .where((x) => x.budgetId == budgetId)
+    .fold(0, (sum, x) => sum + toPaise(x.amount));
+
+/// How many accounts hold money for the budget, or are negative in it. Every
+/// account has an amount for every budget, so the zero ones don't count.
+int accountCountOf(String budgetId, List<AccountDto> accounts) =>
+    accounts.where((a) => _budgetIn(a, budgetId) != 0).length;
 
 /// "3 accounts", or null without any.
 String? accountCountLabel(int count) =>
     count == 0 ? null : '$count account${count == 1 ? '' : 's'}';
 
-/// Shows which accounts the budget's money is in. [onShowAccount] opens the
-/// Accounts tab, at the given account if there is one.
+/// Shows which accounts the budget's money is in, to adjust it in each. It
+/// stays open below Adjust Funds, and shows the new amounts after it.
+///
+/// [budgetId] null = the unallocated money. [onShowAccounts] opens the
+/// Accounts tab.
 Future<void> showBudgetAccountsSheet(
   BuildContext context, {
-  required String budgetName,
-  required List<AccountShare> shares,
-  required void Function(String? accountId) onShowAccount,
+  required String? budgetId,
+  required String name,
+  required VoidCallback onShowAccounts,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -36,135 +46,259 @@ Future<void> showBudgetAccountsSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (context) {
-      final theme = Theme.of(context);
-      final cs = theme.colorScheme;
-      final total = shares.fold(0, (sum, s) => sum + s.paise);
-
-      void leaveTo(String? accountId) {
-        Navigator.of(context).pop();
-        onShowAccount(accountId);
-      }
-
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.75,
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SheetHandle(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      budgetName,
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Funds Available',
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.onSurfaceVariant),
-                          ),
-                        ),
-                        Text(
-                          exactRupees(total),
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: total < 0 ? AppColors.loss : AppColors.amount,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Divider(height: 1, color: cs.outlineVariant),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    for (final s in shares)
-                      _ShareTile(share: s, onTap: () => leaveTo(s.account.id)),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: OutlinedButton(
-                  onPressed: () => leaveTo(null),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(44),
-                  ),
-                  child: const Text('Go to Accounts'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
+    builder: (_) => _BudgetAccountsSheet(
+      budgetId: budgetId,
+      name: name,
+      onShowAccounts: onShowAccounts,
+    ),
   );
 }
 
-class _ShareTile extends StatelessWidget {
-  const _ShareTile({required this.share, required this.onTap});
+class _BudgetAccountsSheet extends StatefulWidget {
+  const _BudgetAccountsSheet({
+    required this.budgetId,
+    required this.name,
+    required this.onShowAccounts,
+  });
 
-  final AccountShare share;
-  final VoidCallback onTap;
+  final String? budgetId;
+  final String name;
+  final VoidCallback onShowAccounts;
+
+  @override
+  State<_BudgetAccountsSheet> createState() => _BudgetAccountsSheetState();
+}
+
+class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
+  /// Every account listed so far. One that is adjusted to zero stays, rather
+  /// than being gone when coming back.
+  final _listedIds = <String>{};
+
+  int _paiseIn(AccountDto account) => widget.budgetId == null
+      ? unallocatedIn(account)
+      : _budgetIn(account, widget.budgetId!);
+
+  Future<void> _addAccount(List<AccountDto> others) async {
+    final id = await showBudgetPicker(
+      context,
+      title: 'Add Account Allocation',
+      // In words instead: ₹0 unallocated would look like an empty account
+      showAmounts: false,
+      iconOf: (id) => _accountIcon(others.firstWhere((a) => a.id == id)),
+      options: [
+        for (final a in others)
+          (
+            fund: (id: a.id, name: a.name, paise: unallocatedIn(a)),
+            disabledReason: unallocatedIn(a) > 0 ||
+                    a.allocations.any((x) => toPaise(x.amount) > 0)
+                ? null
+                : 'Nothing to move',
+            hint: unallocatedIn(a) > 0
+                ? '${exactRupees(unallocatedIn(a))} unallocated'
+                : 'Adjust from other budgets',
+          ),
+      ],
+    );
+    if (id == null || !mounted) return;
+    await showMoveFunds(
+      context,
+      others.firstWhere((a) => a.id == id),
+      widget.budgetId,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
-        child: Row(
+    final accounts = context.watch<AppController>().accounts;
+    final isBudget = widget.budgetId != null;
+
+    _listedIds.addAll([
+      for (final a in accounts)
+        if (_paiseIn(a) != 0) a.id,
+    ]);
+    final listed = accounts.where((a) => _listedIds.contains(a.id)).toList();
+    final others = accounts.where((a) => !_listedIds.contains(a.id)).toList();
+    final total = accounts.fold(0, (sum, a) => sum + _paiseIn(a));
+
+    final addLabel = Text(
+      listed.isEmpty
+          ? 'Add account allocation'
+          : 'Add another account allocation',
+    );
+    const addIcon = Icon(Icons.add, size: 18);
+    const buttonSize = Size.fromHeight(44);
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              share.account.isCash
-                  ? Icons.payments_outlined
-                  : Icons.account_balance_outlined,
-              size: 18,
-              color: cs.onSurfaceVariant,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                share.account.name,
-                style: theme.textTheme.bodyMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            const SheetHandle(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    widget.name,
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isBudget ? 'Funds Available' : 'Not in any budget',
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                      Text(
+                        exactRupees(total),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: total < 0 ? AppColors.loss : AppColors.amount,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              exactRupees(share.paise),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: share.paise < 0 ? AppColors.loss : null,
+            Divider(height: 1, color: cs.outlineVariant),
+            if (listed.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                child: Text(
+                  accounts.isEmpty
+                      ? 'You have no accounts yet.'
+                      : isBudget
+                      ? 'No allocations yet. Add an account to put money in '
+                            'this budget.'
+                      : 'All your money is in budgets.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  children: [
+                    for (final a in listed)
+                      _AccountTile(
+                        account: a,
+                        budgetId: widget.budgetId,
+                        paise: _paiseIn(a),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 2),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: cs.onSurfaceVariant.withAlpha(140),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (isBudget && others.isNotEmpty)
+                    // Stands out when it is the only thing to do here
+                    listed.isEmpty
+                        ? FilledButton.icon(
+                            onPressed: () => _addAccount(others),
+                            icon: addIcon,
+                            label: addLabel,
+                            style: FilledButton.styleFrom(
+                              minimumSize: buttonSize,
+                            ),
+                          )
+                        : OutlinedButton.icon(
+                            onPressed: () => _addAccount(others),
+                            icon: addIcon,
+                            label: addLabel,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: buttonSize,
+                            ),
+                          ),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      widget.onShowAccounts();
+                    },
+                    child: const Text('Go to Accounts'),
+                  ),
+                ],
+              ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+IconData _accountIcon(AccountDto account) => account.isCash
+    ? Icons.payments_outlined
+    : Icons.account_balance_outlined;
+
+/// One account. All of it opens Adjust Funds, as its button does.
+class _AccountTile extends StatelessWidget {
+  const _AccountTile({
+    required this.account,
+    required this.budgetId,
+    required this.paise,
+  });
+
+  final AccountDto account;
+  final String? budgetId;
+  final int paise;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    // Without budgets there is nowhere to move it.
+    final canAdjust = account.allocations.isNotEmpty;
+    return InkWell(
+      onTap: canAdjust ? () => showMoveFunds(context, account, budgetId) : null,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, canAdjust ? 12 : 20, 4),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Row(
+            children: [
+              Icon(_accountIcon(account), size: 18, color: cs.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  account.name,
+                  style: theme.textTheme.bodyMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                exactRupees(paise),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: paise < 0 ? AppColors.loss : null,
+                ),
+              ),
+              if (canAdjust) ...[
+                const SizedBox(width: 4),
+                AdjustButton(account: account, budgetId: budgetId),
+              ],
+            ],
+          ),
         ),
       ),
     );

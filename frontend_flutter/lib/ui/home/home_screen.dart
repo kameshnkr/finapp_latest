@@ -321,7 +321,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
                 child: TabBarView(
                   controller: _homeSubTab,
                   children: [
-                    BudgetTab(onShowAccount: _showAccount),
+                    BudgetTab(onShowAccounts: () => _showAccount(null)),
                     AccountsTab(accountToShow: _accountToShow),
                   ],
                 ),

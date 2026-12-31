@@ -8,6 +8,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import 'account_edit_sheet.dart';
+import 'budget_accounts_sheet.dart';
 import 'budget_editor_sheet.dart';
 import 'move_funds_screen.dart';
 
@@ -162,9 +163,6 @@ class _AccountCardState extends State<_AccountCard> {
     final budgets = _expanded ? a.allocations : _mainBudgets(a.allocations);
     final balance = double.tryParse(a.totalBalance) ?? 0;
 
-    final unallocated = a.allocations
-        .fold(toPaise(a.totalBalance), (left, x) => left - toPaise(x.amount));
-
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
@@ -234,7 +232,7 @@ class _AccountCardState extends State<_AccountCard> {
               const SizedBox(height: 4),
               _FundRow(
                 name: 'Unallocated',
-                amount: unallocated / 100,
+                amount: unallocatedIn(a) / 100,
                 isBudget: false,
                 onTap: () => showMoveFunds(context, a, null),
               ),
@@ -368,7 +366,7 @@ class _TypeBadge extends StatelessWidget {
   }
 }
 
-/// One part of the balance. Opens Move Funds.
+/// One part of the balance. All of it opens Adjust Funds, not only the icon.
 class _FundRow extends StatelessWidget {
   const _FundRow({
     required this.name,
@@ -428,7 +426,14 @@ class _FundRow extends StatelessWidget {
                 color: amount < 0 ? AppColors.loss : cs.onSurface,
               ),
             ),
-            Icon(Icons.chevron_right_rounded, size: 16, color: dotColor),
+            const SizedBox(width: 10),
+            Icon(
+              Icons.tune,
+              size: 15,
+              color: cs.primary,
+              semanticLabel: 'Adjust',
+            ),
+            const SizedBox(width: 4),
           ],
         ),
       ),

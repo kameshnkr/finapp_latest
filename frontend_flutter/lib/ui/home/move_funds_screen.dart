@@ -39,6 +39,37 @@ Future<void> showMoveFunds(
   );
 }
 
+/// Opens Adjust Funds, for lists where each line has an amount.
+class AdjustButton extends StatelessWidget {
+  const AdjustButton({
+    super.key,
+    required this.account,
+    required this.budgetId,
+  });
+
+  final AccountDto account;
+
+  /// Null = the unallocated money.
+  final String? budgetId;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: () => showMoveFunds(context, account, budgetId),
+      icon: const Icon(Icons.tune, size: 13),
+      label: const Text('Adjust'),
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        textStyle: Theme.of(context)
+            .textTheme
+            .labelSmall
+            ?.copyWith(fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
 class MoveFundsScreen extends StatefulWidget {
   const MoveFundsScreen({
     super.key,
@@ -305,7 +336,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Move Funds',
+          'Adjust Funds',
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w600,
           ),
@@ -348,7 +379,7 @@ class _MoveFundsScreenState extends State<MoveFundsScreen> {
                   minimumSize: const Size.fromHeight(46),
                 ),
                 child: Text(
-                  _amount > 0 ? 'Move ${exactRupees(_amount)}' : 'Move Funds',
+                  _amount > 0 ? 'Move ${exactRupees(_amount)}' : 'Adjust Funds',
                 ),
               ),
             ),

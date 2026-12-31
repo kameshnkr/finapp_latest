@@ -70,7 +70,7 @@ class BudgetDetailScreen extends StatelessWidget {
           // ── Summary card — mirrors list card layout ─────────────────────
           _BudgetSummaryCard(
             budget: b,
-            accountCount: accountSharesOf(b.id, app.accounts).length,
+            accountCount: accountCountOf(b.id, app.accounts),
             planned: planned,
             spent: spent,
             available: available,

@@ -335,7 +335,7 @@ void main() {
     testWidgets('each button opens its own screen', (tester) async {
       final s = _Server()..accounts = [_json('HDFC', '100', {'Food': '-5', 'Fuel': '105'})];
       await s.open(tester);
-      await tester.tap(find.text('Move Funds'));
+      await tester.tap(find.text('Adjust Funds'));
       await tester.pumpAndSettle();
       expect(tester.widget<MoveFundsScreen>(find.byType(MoveFundsScreen)).budgetId, 'Food');
       await tester.pageBack();

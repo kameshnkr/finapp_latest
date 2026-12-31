@@ -10,10 +10,10 @@ import 'budget_detail_screen.dart';
 import 'budget_editor_sheet.dart';
 
 class BudgetTab extends StatelessWidget {
-  const BudgetTab({super.key, required this.onShowAccount});
+  const BudgetTab({super.key, required this.onShowAccounts});
 
-  /// Opens the Accounts tab, at the given account if there is one.
-  final void Function(String? accountId) onShowAccount;
+  /// Opens the Accounts tab.
+  final VoidCallback onShowAccounts;
 
   @override
   Widget build(BuildContext context) {
@@ -21,61 +21,32 @@ class BudgetTab extends StatelessWidget {
     final budgets = app.budgets;
     final accounts = app.accounts;
 
-    // Total unallocated = Σ(totalBalance - Σ allocations) across all accounts.
-    double totalUnallocated = 0;
-    for (final a in accounts) {
-      final balance = double.tryParse(a.totalBalance) ?? 0;
-      final allocated = a.allocations.fold<double>(
-        0,
-        (sum, alloc) => sum + (double.tryParse(alloc.amount) ?? 0),
-      );
-      totalUnallocated += balance - allocated;
-    }
-
-    final cs = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
-    final availableColor =
-        totalUnallocated < 0 ? AppColors.loss : AppColors.amount;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // ── Unallocated summary + Add button ───────────────────────────────
         if (!app.loading)
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 8, 4),
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
           child: Row(
             children: [
-              // Compact unallocated info
               Expanded(
+                // Shrinks on narrow screens rather than being cut off
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.inbox_outlined,
-                          size: 13, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Unallocated',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        compactAmount(totalUnallocated),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: availableColor,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
+                  child: _UnallocatedCard(
+                    paise: accounts.fold(0, (sum, a) => sum + unallocatedIn(a)),
+                    onTap: () => showBudgetAccountsSheet(
+                      context,
+                      budgetId: null,
+                      name: 'Unallocated',
+                      onShowAccounts: onShowAccounts,
+                    ),
                   ),
                 ),
               ),
+              const SizedBox(width: 4),
               TextButton.icon(
                 onPressed: () => showCreateBudgetSheet(context),
                 icon: const Icon(Icons.add, size: 16),
@@ -102,8 +73,8 @@ class BudgetTab extends StatelessWidget {
                   itemCount: budgets.length,
                   itemBuilder: (context, i) => _BudgetCard(
                     budget: budgets[i],
-                    shares: accountSharesOf(budgets[i].id, accounts),
-                    onShowAccount: onShowAccount,
+                    accountCount: accountCountOf(budgets[i].id, accounts),
+                    onShowAccounts: onShowAccounts,
                   ),
                 ),
         ),
@@ -117,13 +88,13 @@ class BudgetTab extends StatelessWidget {
 class _BudgetCard extends StatelessWidget {
   const _BudgetCard({
     required this.budget,
-    required this.shares,
-    required this.onShowAccount,
+    required this.accountCount,
+    required this.onShowAccounts,
   });
 
   final BudgetDto budget;
-  final List<AccountShare> shares;
-  final void Function(String? accountId) onShowAccount;
+  final int accountCount;
+  final VoidCallback onShowAccounts;
 
   @override
   Widget build(BuildContext context) {
@@ -147,8 +118,6 @@ class _BudgetCard extends StatelessWidget {
     final barColor = AppColors.loss.withAlpha(200);
     final dividerColor = cs.outlineVariant.withAlpha(80);
 
-    final accountsLabel = accountCountLabel(shares.length);
-
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
@@ -166,7 +135,7 @@ class _BudgetCard extends StatelessWidget {
               // ── Name row ──────────────────────────────────────────────
               Row(
                 children: [
-                  // The same icon as budgets have in Move Funds
+                  // The same icon as budgets have in Adjust Funds
                   Icon(Icons.account_balance_wallet_outlined,
                       size: 18, color: cs.onSurfaceVariant),
                   const SizedBox(width: 8),
@@ -243,12 +212,15 @@ class _BudgetCard extends StatelessWidget {
                               value: compactAmount(available),
                               valueColor: availableColor,
                               bold: true,
-                              subtitle: accountsLabel,
+                              // By the accounts, as +500 and -500 is also 0
+                              subtitle:
+                                  accountCountLabel(accountCount) ?? 'Add funds',
+                              highlightSubtitle: accountCount == 0,
                               onTap: () => showBudgetAccountsSheet(
                                 context,
-                                budgetName: b.name,
-                                shares: shares,
-                                onShowAccount: onShowAccount,
+                                budgetId: b.id,
+                                name: b.name,
+                                onShowAccounts: onShowAccounts,
                               ),
                             ),
                           ),
@@ -268,6 +240,61 @@ class _BudgetCard extends StatelessWidget {
     );
   }
 
+}
+
+// ── Unallocated money ─────────────────────────────────────────────────────────
+
+/// Opens which accounts it is in. Small, to stay behind the budgets, but tinted
+/// and bold to be noticed.
+class _UnallocatedCard extends StatelessWidget {
+  const _UnallocatedCard({required this.paise, required this.onTap});
+
+  final int paise;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Material(
+      color: Color.alphaBlend(cs.primary.withAlpha(16), Colors.white),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+        side: BorderSide(color: cs.primary.withAlpha(70)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Unallocated',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: cs.onSurface,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.1,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                compactAmount(paise / 100),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: paise < 0 ? AppColors.loss : AppColors.amount,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.keyboard_arrow_down_rounded,
+                  size: 16, color: cs.primary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ── Inline label + value row for left-side stats ──────────────────────────────
@@ -315,7 +342,7 @@ class _StatRow extends StatelessWidget {
   }
 }
 
-// ── Centered stat column (label · value · optional subtitle) ──────────────────
+// ── Centered stat column (label · value · subtitle) ───────────────────────────
 
 class _StatColumn extends StatelessWidget {
   const _StatColumn({
@@ -323,7 +350,8 @@ class _StatColumn extends StatelessWidget {
     required this.value,
     required this.valueColor,
     this.bold = false,
-    this.subtitle,
+    required this.subtitle,
+    this.highlightSubtitle = false,
     required this.onTap,
   });
 
@@ -331,15 +359,17 @@ class _StatColumn extends StatelessWidget {
   final String value;
   final Color valueColor;
   final bool bold;
-  final String? subtitle;
+  final String subtitle;
+  final bool highlightSubtitle;
 
-  /// With a subtitle, it and the value are a button.
+  /// For the value and the subtitle, which are a button.
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final subtitleColor = highlightSubtitle ? cs.primary : cs.onSurfaceVariant;
     final valueText = Text(
       value,
       style: theme.textTheme.titleMedium?.copyWith(
@@ -357,41 +387,38 @@ class _StatColumn extends StatelessWidget {
               ?.copyWith(color: cs.onSurfaceVariant, height: 1.2),
         ),
         const SizedBox(height: 4),
-        if (subtitle == null)
-          valueText
-        else
-          Material(
-            // Grey, so that it stays behind opening the budget
-            color: cs.surfaceContainerHighest.withAlpha(110),
+        Material(
+          // Grey, so that it stays behind opening the budget
+          color: cs.surfaceContainerHighest.withAlpha(110),
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(AppRadii.sm),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(AppRadii.sm),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 5, 8, 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    valueText,
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          subtitle!,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                            fontSize: 10,
-                          ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 5, 8, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  valueText,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: subtitleColor,
+                          fontSize: 10,
                         ),
-                        Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 14, color: cs.onSurfaceVariant),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                      Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 14, color: subtitleColor),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
+        ),
       ],
     );
   }
