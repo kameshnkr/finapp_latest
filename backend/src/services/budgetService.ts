@@ -13,7 +13,7 @@ import {
 } from "./budgetPeriodService.js";
 import { startOfDayIso, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { assertEnabled, assertNameFree, HttpError } from "../utils/errors.js";
-import { formatBudgetName } from "../utils/names.js";
+import { assertNameFits, formatBudgetName } from "../utils/names.js";
 import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
@@ -116,7 +116,10 @@ export async function updateBudgetMeta(
     // Only a new name is formatted: older ones stay until they are changed
     const renamed = body.name !== budget.name;
     const name = renamed ? formatBudgetName(body.name) : budget.name;
-    if (renamed) assertNameFree(await budgetRepo.findBudgetByName(client, userId, name, budgetId));
+    if (renamed) {
+      assertNameFits(name);
+      assertNameFree(await budgetRepo.findBudgetByName(client, userId, name, budgetId));
+    }
     await applyScheduleChange(client, budget, body, today);
     const row = await budgetRepo.updateBudgetMeta(
       client,
@@ -155,6 +158,9 @@ export async function upsertCategory(
     await client.query("BEGIN");
     // Close any period that has ended first, so it keeps the old estimates
     await ensurePeriods(client, await lockBudget(client, userId, budgetId), today);
+
+    const currentName = body.id ? await categoryRepo.getCategoryName(client, budgetId, body.id) : null;
+    if (body.name !== currentName) assertNameFits(body.name);
 
     if (body.id) {
       const row = await categoryRepo.updateCategoryNameAndEstimated(

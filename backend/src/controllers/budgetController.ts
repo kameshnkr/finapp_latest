@@ -40,7 +40,7 @@ const updateMetaSchema = z
 
 const categoryUpsertSchema = z.object({
   id: z.string().optional().transform((s) => (s ? BigInt(s) : undefined)),
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   estimated: z.string().regex(/^\d+(\.\d{1,2})?$/),
   version: z.number().int().positive().optional(),
   categoryType: z.enum(["fixed", "variable"]).default("variable"),

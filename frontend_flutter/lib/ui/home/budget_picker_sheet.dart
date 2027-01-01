@@ -10,11 +10,13 @@ typedef Fund = ({String id, String name, int paise});
 typedef FundOption = ({Fund fund, String? disabledReason, String? hint});
 
 /// Returns the id of the picked fund, or null when closed without picking.
-/// [iconOf] gives the icon of each by its id, when they are not budgets.
+/// [iconOf] gives the icon of each by its id, when they are not budgets. [note]
+/// is shown below the title.
 Future<String?> showBudgetPicker(
   BuildContext context, {
   required String title,
   required List<FundOption> options,
+  Widget? note,
   String? selectedId,
   bool showAmounts = true,
   IconData Function(String id)? iconOf,
@@ -43,10 +45,16 @@ Future<String?> showBudgetPicker(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      if (note != null) ...[const SizedBox(height: 6), note],
+                    ],
                   ),
                 ),
               ),

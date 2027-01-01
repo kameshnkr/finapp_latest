@@ -53,7 +53,7 @@ export const DEFAULT_BUDGETS: DefaultBudget[] = [
     template: null,
     resetSchedule: null,
     categories: [
-      "Transportation", "Accommodation", "Food", "Activities & Sightseeing", "Shopping", "Others",
+      "Transportation", "Accommodation", "Food", "Activities", "Shopping", "Others",
     ].map(variable),
   },
   {
@@ -61,7 +61,7 @@ export const DEFAULT_BUDGETS: DefaultBudget[] = [
     template: null,
     resetSchedule: null,
     categories: [
-      "Property Cost", "Registration & Legal", "Interiors", "Furniture & Appliances",
+      "Property Cost", "Registration & Legal", "Interiors", "Furniture",
       "Repairs & Renovation", "Others",
     ].map(variable),
   },

@@ -6,7 +6,7 @@ import * as categoryRepo from "../repositories/categoryRepository.js";
 import { ensurePeriods } from "./budgetPeriodService.js";
 import { startOfDayIso } from "../utils/calendarDate.js";
 import { assertNameFree } from "../utils/errors.js";
-import { formatBudgetName } from "../utils/names.js";
+import { assertNameFits, formatBudgetName } from "../utils/names.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
 export async function createBudget(
@@ -16,6 +16,7 @@ export async function createBudget(
   resetSchedule: ResetSchedule | null
 ) {
   const name = formatBudgetName(typedName);
+  assertNameFits(name);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

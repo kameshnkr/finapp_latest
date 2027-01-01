@@ -8,6 +8,7 @@ import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import '../../utils/names.dart';
+import '../widgets/saved_as_note.dart';
 import 'budget_accounts_sheet.dart';
 import 'budget_stats.dart';
 import 'category_transactions.dart';
@@ -813,9 +814,15 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     });
   }
 
+  /// An older name stays as it is until it is changed.
+  String? get _nameError {
+    final name = _name.text.trim();
+    return name == widget.category.name ? null : nameTooLong(name);
+  }
+
   Future<void> _save() async {
     final nameVal = _name.text.trim();
-    if (nameVal.isEmpty) return;
+    if (nameVal.isEmpty || _nameError != null) return;
     final est = _estimated.text.trim().isEmpty ? '0' : _estimated.text.trim();
     setState(() => _saving = true);
     final app = context.read<AppController>();
@@ -1030,10 +1037,13 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
         TextField(
           controller: _name,
           enabled: !_saving,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Category name',
             isDense: true,
+            errorText: _nameError,
+            errorMaxLines: 2,
           ),
+          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 10),
         TextField(
@@ -1070,7 +1080,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
             ),
             const SizedBox(width: 8),
             FilledButton(
-              onPressed: _saving ? null : _save,
+              onPressed: _saving || _nameError != null ? null : _save,
               child: const Text('Save'),
             ),
           ],
@@ -1212,8 +1222,7 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
               labelText: 'Budget name',
-              helperText: hint.helper,
-              helperMaxLines: 2,
+              helper: savedAsNote(context, hint.savedAs),
               errorText: hint.error,
               errorMaxLines: 2,
             ),
@@ -1281,9 +1290,11 @@ class _AddCategorySheetState extends State<_AddCategorySheet> {
     super.dispose();
   }
 
+  String? get _nameError => nameTooLong(_name.text.trim());
+
   Future<void> _create() async {
     final n = _name.text.trim();
-    if (n.isEmpty) return;
+    if (n.isEmpty || _nameError != null) return;
     final est = _estimated.text.trim();
     setState(() => _saving = true);
     final app = context.read<AppController>();
@@ -1333,7 +1344,12 @@ class _AddCategorySheetState extends State<_AddCategorySheet> {
             controller: _name,
             autofocus: true,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(hintText: 'e.g. Groceries'),
+            decoration: InputDecoration(
+              hintText: 'e.g. Groceries',
+              errorText: _nameError,
+              errorMaxLines: 2,
+            ),
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => FocusScope.of(context).nextFocus(),
           ),
           const SizedBox(height: 12),
@@ -1357,7 +1373,7 @@ class _AddCategorySheetState extends State<_AddCategorySheet> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _saving ? null : _create,
+            onPressed: _saving || _nameError != null ? null : _create,
             child: const Text('Add Category'),
           ),
         ],

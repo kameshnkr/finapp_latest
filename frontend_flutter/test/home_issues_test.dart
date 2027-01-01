@@ -336,11 +336,11 @@ void main() {
       }
     });
 
-    testWidgets('come 3 seconds after the budgets', (tester) async {
+    testWidgets('come 2 seconds after the budgets', (tester) async {
       final s = _Server()..draftCount = 1..accounts = [_json('HDFC', '100', {})];
       await s.open(tester, wait: false);
       expect(find.text('Add New Budget'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 2500));
+      await tester.pump(const Duration(milliseconds: 1500));
       expect(find.byType(HomeIssuesBar), findsNothing);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(HomeIssuesBar), findsOneWidget);
@@ -353,8 +353,8 @@ void main() {
       await s.app.login('a@b.c', '1');
       await s.open(tester, wait: false);
       final message = find.textContaining('pre-created for your reference');
-      await tester.pump(const Duration(milliseconds: 2500));
-      expect(message, findsNothing, reason: 'only after 3 seconds');
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(message, findsNothing, reason: 'only after 2 seconds');
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
       expect(message, findsOneWidget);

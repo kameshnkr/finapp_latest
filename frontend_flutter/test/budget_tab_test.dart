@@ -20,6 +20,7 @@ Future<int Function()> _open(
   required Map<String, String> amounts,
   String balance = '500000',
   String? other, // what another budget has in each account
+  String? cash, // the account that is a cash one
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -45,6 +46,7 @@ Future<int Function()> _open(
                     for (final e in amounts.entries)
                       {
                         'id': e.key, 'name': e.key, 'totalBalance': balance, 'version': 1,
+                        'accountType': e.key == cash ? 'cash' : 'bank',
                         'allocations': [
                           {'budgetId': 'M', 'budgetName': 'Monthly', 'amount': e.value},
                           if (other != null) {'budgetId': 'O', 'budgetName': 'Other', 'amount': other},
@@ -120,6 +122,7 @@ void main() {
       }
     });
 
+    const noBalance = 'No accounts have balance, upload statement to update balance';
     Finder inSheet(String text) =>
         find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
     Future<void> tap(WidgetTester tester, Finder finder) async {
@@ -198,9 +201,10 @@ void main() {
     testWidgets('a budget without any asks for the first', (tester) async {
       await _open(tester, size: const Size(400, 800), amounts: {'HDFC': '0.00', 'Axis': '0'});
       await tap(tester, find.text('Add funds'));
-      expect(find.textContaining('No allocations yet'), findsOneWidget);
+      expect(find.text('No funds allocated, choose accounts to allocate money to this budget'), findsOneWidget);
       expect(find.text('Adjust'), findsNothing);
-      await tap(tester, find.text('Add account'));
+      await tap(tester, find.text('Choose Account'));
+      expect(find.textContaining('tab to create or modify accounts'), findsNothing);
       await tap(tester, find.text('HDFC'));
       await move(tester, '300');
       expect(inSheet('HDFC'), findsOneWidget);
@@ -218,7 +222,7 @@ void main() {
         await _open(tester,
             size: const Size(400, 800), balance: balance, amounts: {'HDFC': '0'}, other: '700');
         await tap(tester, find.text('Add funds'));
-        await tap(tester, find.text('Add account'));
+        await tap(tester, find.text('Choose Account'));
         expect(find.text(sources), findsOneWidget);
         // An amount could be taken for the balance
         expect(find.descendant(of: find.byType(BottomSheet).last, matching: find.textContaining('₹')),
@@ -229,13 +233,29 @@ void main() {
     }
 
     testWidgets('an account without any money cannot be added', (tester) async {
-      await _open(tester, size: const Size(400, 800), balance: '0', amounts: {'HDFC': '0'});
+      await _open(tester, size: const Size(400, 800), balance: '0', amounts: {'HDFC': '0', 'Cash': '0'}, cash: 'Cash');
       await tap(tester, find.text('Add funds'));
-      await tap(tester, find.text('Add account'));
-      expect(find.text('Nothing to move'), findsOneWidget);
+      expect(find.text(noBalance), findsOneWidget);
+      await tap(tester, find.text('Choose Account'));
+      expect(find.text('No balance, upload latest statement'), findsOneWidget);
+      expect(find.text('No balance, add a manual transaction'), findsOneWidget);
+      expect(find.textContaining('tab to create or modify accounts'), findsOneWidget);
       await tap(tester, find.text('HDFC'));
       expect(find.byType(MoveFundsScreen), findsNothing);
     });
+
+    for (final (balance, amount, text) in [
+      ('0', '0', noBalance),
+      ('700', '700', 'All funds allocated'),
+    ]) {
+      testWidgets('nothing unallocated: $text', (tester) async {
+        await _open(tester, size: const Size(400, 800), balance: balance, amounts: {'HDFC': amount});
+        await tap(tester, find.text('Unallocated'));
+        expect(inSheet(text), findsOneWidget);
+        expect(inSheet('Funds not allocated to any budget'), findsOneWidget);
+        expect(find.text('Choose Account'), findsNothing);
+      });
+    }
 
     testWidgets('amounts that add up to zero are still accounts', (tester) async {
       await _open(tester, size: const Size(400, 800), amounts: {'HDFC': '500', 'Axis': '-500'});

@@ -6,6 +6,9 @@ const _banks = {
   'IDFC', 'IOB', 'KVB', 'PNB', 'RBL', 'SBI', 'TMB', 'UCO',
 };
 
+/// For accounts, budgets and categories, with the word that is added.
+const maxNameLength = 20;
+
 final _account = RegExp(r'^(account|acct|acc|a/c)\.?$', caseSensitive: false);
 final _hasAccount = RegExp(r'^accounts?$', caseSensitive: false);
 final _budgetOrFund = RegExp(r'^(budget|fund)s?$', caseSensitive: false);
@@ -51,31 +54,47 @@ String formatBudgetName(String name) {
   return words.join(' ');
 }
 
-typedef NameHint = ({String? helper, String? error});
+/// [savedAs] is the name it gets, if that differs from what is typed.
+typedef NameHint = ({String? savedAs, String? error});
 
-const NameHint noNameHint = (helper: null, error: null);
+const NameHint noNameHint = (savedAs: null, error: null);
+
+/// Why [name] can't be used for its length, or null if it can. [added] is the
+/// word in it that wasn't typed.
+String? nameTooLong(String name, {String? added}) {
+  if (name.length <= maxNameLength) return null;
+  final including = added == null ? '' : ', including "$added"';
+  return 'Use up to $maxNameLength characters$including. '
+      'This has ${name.length}.';
+}
 
 /// What to tell below a name field: that it will be saved as [name] if that
-/// differs from what is [typed], or that [name] is [taken] already, perhaps by
-/// something [disabled].
+/// differs from what is [typed], or that [name] is too long or [taken] already,
+/// perhaps by something [disabled].
 NameHint nameHint(
   String typed, {
   required String name,
   required Iterable<String> taken,
   Iterable<String> disabled = const [],
 }) {
+  final words = _wordsOf(name);
+  final tooLong = nameTooLong(
+    name,
+    added: words.length > _wordsOf(typed).length ? words.last : null,
+  );
+  if (tooLong != null) return (savedAs: null, error: tooLong);
   bool isName(String other) => other.toLowerCase() == name.toLowerCase();
   if (taken.any(isName)) {
-    return (helper: null, error: 'You already have $name');
+    return (savedAs: null, error: 'You already have $name');
   }
   if (disabled.any(isName)) {
     return (
-      helper: null,
+      savedAs: null,
       error: '$name is disabled. Enable it to use it again.',
     );
   }
   return (
-    helper: name == typed.trim() ? null : 'Will be saved as $name',
+    savedAs: name == typed.trim() ? null : name,
     error: null,
   );
 }

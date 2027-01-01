@@ -684,10 +684,28 @@ void main() {
       await tester.enterText(field, 'goa trip');
       await tester.pumpAndSettle();
       expect(find.text('Will be saved as Goa Trip Budget'), findsOneWidget);
+      await tester.enterText(field, 'home renovation');
+      await tester.pumpAndSettle();
+      expect(find.text('Use up to 20 characters, including "Budget". This has 22.'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save Changes')).onPressed, isNull);
       await tester.enterText(field, 'budget 3');
       await tester.pumpAndSettle();
       expect(find.text('You already have Budget 3'), findsOneWidget);
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save Changes')).onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('budget: a category name can have 20 characters', (tester) async {
+      await openBudget(tester, _Server());
+      bool enabled(String button) =>
+          tester.widget<FilledButton>(find.widgetWithText(FilledButton, button)).onPressed != null;
+      await tap(tester, find.byTooltip('Edit').first);
+      for (final (name, fits) in [('Registration & Legal', true), ('Activities & Sightseeing', false)]) {
+        await tester.enterText(find.byType(TextField).first, name);
+        await tester.pumpAndSettle();
+        expect(find.text('Use up to 20 characters. This has 24.'), fits ? findsNothing : findsOneWidget);
+        expect(enabled('Save'), fits);
+      }
       expect(tester.takeException(), isNull);
     });
 

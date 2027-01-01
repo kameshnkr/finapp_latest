@@ -14,7 +14,7 @@ import { listAccountsWithAllocations, updateAccount } from "../services/accountS
 import { ensureDefaultDataForUser } from "../services/bootstrapService.js";
 import { deleteCategory, listBudgetsWithCategories, updateBudgetMeta, upsertCategory } from "../services/budgetService.js";
 import type { AccountType } from "../types/domain.js";
-import { formatAccountName, formatBudgetName } from "../utils/names.js";
+import { MAX_NAME_LENGTH, formatAccountName, formatBudgetName } from "../utils/names.js";
 import { HttpError } from "../utils/errors.js";
 
 const EMAIL = `onboarding_${Date.now().toString(36)}@phase9.test`;
@@ -81,10 +81,12 @@ async function main(): Promise<void> {
     ["Monthly Budget", "scheduled", ["House EMI", "Groceries", "Electricity", "Eat Out", "Transportation", "Shopping", "Subscriptions", "Others"]],
     ["Emergency Fund", "manual", ["General"]],
     ["Savings Fund", "manual", ["General"]],
-    ["Travel Budget", "manual", ["Transportation", "Accommodation", "Food", "Activities & Sightseeing", "Shopping", "Others"]],
-    ["Home Purchase Budget", "manual", ["Property Cost", "Registration & Legal", "Interiors", "Furniture & Appliances", "Repairs & Renovation", "Others"]],
+    ["Travel Budget", "manual", ["Transportation", "Accommodation", "Food", "Activities", "Shopping", "Others"]],
+    ["Home Purchase Budget", "manual", ["Property Cost", "Registration & Legal", "Interiors", "Furniture", "Repairs & Renovation", "Others"]],
   ]);
   check("monthly runs from the 1st", [all[0]!.resetSchedule?.date, !!all[0]!.periodStart, !!all[0]!.periodEnd], [1, true, true]);
+  check("no name is too long", all.flatMap((b) => [b.name, ...b.categories.map((c) => c.name), ...b.recommendedCategories.map((c) => c.name)])
+    .concat((await accounts()).map((a) => a.name)).filter((n) => n.length > MAX_NAME_LENGTH), []);
   check("fixed ones", all[0]!.categories.filter((c) => c.categoryType === "fixed").map((c) => c.name), ["House EMI", "Subscriptions"]);
 
   console.log("\nRecommended categories");
@@ -133,6 +135,34 @@ async function main(): Promise<void> {
   check("a new name is completed", (await rename("sbi joint")()).name, "SBI Joint Account");
   await pool.query(`UPDATE accounts SET name = 'old name' WHERE id = $1`, [sbi.id]);
   check("an older name stays when only the type changes", (await rename("old name", "cash")()).name, "old name");
+
+  console.log("\nLong names");
+  const tooLong = (name: string) => `${name} is too long. Use up to 20 characters.`;
+  check("account, with the added word", await refused(() => createAccount(user, "union bank of india")), tooLong("Union Bank Of India Account"));
+  check("20 is fine", (await createAccount(user, "union bank 1")).name.length, 20);
+  check("renaming an account", await refused(rename("standard chartered", "bank")), tooLong("Standard Chartered Account"));
+  check("budget", await refused(() => createBudget(user, "home renovation", "manual", null)), tooLong("Home Renovation Budget"));
+  check("renaming a budget", await refused(() => renameTrip("home renovation")), tooLong("Home Renovation Budget"));
+  const tripId = BigInt(trip.id);
+  const long = "Activities & Sightseeing";
+  const category = async () => (await tripNow()).categories[0]!;
+  const saveCategory = async (name: string, estimated: string) => {
+    const c = await category();
+    return upsertCategory(user, tripId, { id: BigInt(c.id), name, estimated, version: c.version, categoryType: "variable" });
+  };
+  check("category", await refused(() => upsertCategory(user, tripId, { name: long, estimated: "0", categoryType: "variable" })), tooLong(long));
+  check("renaming a category", await refused(() => saveCategory(long, "0")), tooLong(long));
+  await pool.query(`UPDATE budget_categories SET name = $1 WHERE id = $2`, [long, (await category()).id]);
+  check("an older long one can still be changed", [await refused(() => saveCategory(long, "50")), Number((await category()).estimated)], ["ok", 50]);
+
+  console.log("\nAccounts created at the same moment");
+  await pool.query(`UPDATE accounts SET created_at = now() WHERE user_id = $1`, [user]);
+  const order = async () => (await accounts()).map((a) => a.id);
+  const before = await order();
+  for (const accountId of before) {
+    await pool.query(`UPDATE accounts SET total_balance = total_balance + 1 WHERE id = $1`, [accountId]);
+    check("keep their order when one changes", await order(), before);
+  }
 }
 
 main()

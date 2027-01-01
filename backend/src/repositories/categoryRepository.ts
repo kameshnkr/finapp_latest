@@ -65,6 +65,18 @@ export async function insertCategories(
   );
 }
 
+export async function getCategoryName(
+  db: Pool | PoolClient,
+  budgetId: bigint,
+  categoryId: bigint
+): Promise<string | null> {
+  const r = await db.query<{ name: string }>(
+    `SELECT name FROM budget_categories WHERE id = $1 AND budget_id = $2`,
+    [categoryId, budgetId]
+  );
+  return r.rows[0]?.name ?? null;
+}
+
 export async function updateCategoryNameAndEstimated(
   client: Pool | PoolClient,
   budgetId: bigint,
