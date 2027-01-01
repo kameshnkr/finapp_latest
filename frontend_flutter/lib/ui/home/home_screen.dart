@@ -224,7 +224,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   final _budgetToShow = ValueNotifier<String?>(null);
 
   // The messages come a little after everything else, to be noticed.
-  static const _issuesDelay = Duration(seconds: 3);
+  static const _issuesDelay = Duration(seconds: 2);
   Timer? _issuesTimer;
   bool _showIssues = false;
 

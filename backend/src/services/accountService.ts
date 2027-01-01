@@ -4,7 +4,7 @@ import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import type { AccountRow } from "../repositories/accountRepository.js";
 import type { AccountType } from "../types/domain.js";
-import { formatAccountName } from "../utils/names.js";
+import { assertNameFits, formatAccountName } from "../utils/names.js";
 import { assertEnabled, assertNameFree, HttpError } from "../utils/errors.js";
 
 export async function listAccountsWithAllocations(userId: bigint) {
@@ -210,7 +210,10 @@ export async function updateAccount(
   const name = renamed
     ? formatAccountName(body.name, body.accountType ?? acc.account_type)
     : acc.name;
-  if (renamed) assertNameFree(await accountRepo.findAccountByName(pool, userId, name, accountId));
+  if (renamed) {
+    assertNameFits(name);
+    assertNameFree(await accountRepo.findAccountByName(pool, userId, name, accountId));
+  }
   const updated = await accountRepo.updateAccountDetails(
     pool, userId, accountId, name, body.accountType ?? null, body.version
   );

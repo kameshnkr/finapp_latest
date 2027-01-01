@@ -1,4 +1,5 @@
 import type { AccountType } from "../types/domain.js";
+import { HttpError } from "./errors.js";
 
 // The app shows the result while typing: keep
 // frontend_flutter/lib/utils/names.dart the same.
@@ -8,6 +9,15 @@ const BANKS = new Set([
   "AU", "BOB", "BOI", "CSB", "DBS", "DCB", "HDFC", "HSBC", "ICICI", "IDBI",
   "IDFC", "IOB", "KVB", "PNB", "RBL", "SBI", "TMB", "UCO",
 ]);
+
+/** For accounts, budgets and categories, with the "Account" or "Budget" that is added. */
+export const MAX_NAME_LENGTH = 20;
+
+/** Only for new names: older ones stay until they are changed. */
+export function assertNameFits(name: string): void {
+  if (name.length <= MAX_NAME_LENGTH) return;
+  throw new HttpError(400, `${name} is too long. Use up to ${MAX_NAME_LENGTH} characters.`);
+}
 
 const ACCOUNT = /^(account|acct|acc|a\/c)\.?$/i;
 

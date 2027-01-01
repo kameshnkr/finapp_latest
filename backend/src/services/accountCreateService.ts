@@ -3,7 +3,7 @@ import * as accountRepo from "../repositories/accountRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
 import type { AccountType } from "../types/domain.js";
-import { formatAccountName } from "../utils/names.js";
+import { assertNameFits, formatAccountName } from "../utils/names.js";
 import { assertNameFree } from "../utils/errors.js";
 
 export async function createAccount(
@@ -12,6 +12,7 @@ export async function createAccount(
   accountType: AccountType = "bank"
 ) {
   const name = formatAccountName(typedName, accountType);
+  assertNameFits(name);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

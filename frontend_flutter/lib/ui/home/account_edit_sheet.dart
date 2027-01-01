@@ -8,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
 import '../../utils/names.dart';
 import '../widgets/account_type_picker.dart';
+import '../widgets/saved_as_note.dart';
 import 'account_type_dialog.dart';
 import 'disable_sheets.dart';
 import 'move_funds_screen.dart';
@@ -209,8 +210,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                             hintText: _type == 'cash'
                                 ? 'e.g. Cash Wallet'
                                 : 'e.g. HDFC Account',
-                            helperText: hint.helper,
-                            helperMaxLines: 2,
+                            helper: savedAsNote(context, hint.savedAs),
                             errorText: hint.error,
                             errorMaxLines: 2,
                           ),

@@ -121,7 +121,7 @@ class _App {
       ],
       child: MaterialApp(theme: buildFinappTheme(), home: home),
     ));
-    await wait(4); // the home messages come after 3 seconds
+    await wait(4); // the home messages come after 2 seconds
   }
 
   Future<void> close() async {
