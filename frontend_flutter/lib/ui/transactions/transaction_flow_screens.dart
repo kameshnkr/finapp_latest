@@ -114,7 +114,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
                 splashBorderRadius: BorderRadius.circular(8),
                 tabs: [
                   // ── 0: Add Draft ──────────────────────────────────────
-                  const Tab(
+                  const _FittedTab(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -125,7 +125,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
                     ),
                   ),
                   // ── 1: Drafts ─────────────────────────────────────────
-                  Tab(
+                  _FittedTab(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -140,7 +140,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
                     ),
                   ),
                   // ── 2: Settled ────────────────────────────────────────
-                  const Tab(
+                  const _FittedTab(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -394,6 +394,17 @@ class SettledFlowScreen extends StatelessWidget {
       body: const SafeArea(child: SettledPage()),
     );
   }
+}
+
+/// A tab whose label shrinks instead of overflowing on narrow screens or with
+/// large text.
+class _FittedTab extends StatelessWidget {
+  const _FittedTab({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Tab(child: FittedBox(fit: BoxFit.scaleDown, child: child));
 }
 
 class _CountChip extends StatelessWidget {

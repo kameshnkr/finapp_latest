@@ -317,6 +317,23 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Loads every older page of drafts. False if some couldn't be loaded, or the
+  /// list was reloaded meanwhile.
+  Future<bool> loadAllDrafts() async {
+    final seq = _reloadSeq;
+    while (seq == _reloadSeq && !loading && draftsPage.hasMore) {
+      if (draftsPage.isLoadingMore) {
+        // Scrolling got there first
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        continue;
+      }
+      final cursor = draftsPage.nextCursor;
+      await loadMoreDrafts();
+      if (draftsPage.nextCursor == cursor && draftsPage.hasMore) return false;
+    }
+    return seq == _reloadSeq && !loading;
+  }
+
   /// Load the next page of older settled transactions and append to the list.
   Future<void> loadMoreSettled() async {
     if (loading || !settledPage.hasMore || settledPage.isLoadingMore) return;

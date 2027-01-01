@@ -38,14 +38,15 @@ Future<void> applyFilterSelection(
   }
 }
 
-/// Filter icon at the top right of a transaction list, with the active filters
-/// and a clear button next to it. Tapping opens the [TransactionFilterSheet].
+/// Filter button at the top right of a transaction list, showing the active
+/// filters, with a clear button next to it. Tapping opens the [TransactionFilterSheet].
 class FilterRow extends StatelessWidget {
   const FilterRow({
     super.key,
     required this.app,
     this.showBudgets = false,
     this.onChanged,
+    this.action,
   });
 
   final AppController app;
@@ -55,6 +56,9 @@ class FilterRow extends StatelessWidget {
 
   /// Called when other filters start loading.
   final VoidCallback? onChanged;
+
+  /// Shown at the very end of the row.
+  final Widget? action;
 
   String _label() {
     final parts = <String>[];
@@ -125,45 +129,41 @@ class FilterRow extends StatelessWidget {
     final active = label.isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
           Flexible(
             child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
+              color: active ? cs.primaryContainer : cs.surfaceContainerLowest,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: active ? cs.primary : cs.primary.withAlpha(90),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
               child: InkWell(
-                borderRadius: BorderRadius.circular(20),
                 onTap: () => _openSheet(context),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 10,
+                    vertical: 5,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (active) ...[
-                        Flexible(
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: cs.primary,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                      Icon(Icons.filter_alt_rounded, size: 16, color: cs.primary),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          active ? label : 'Filter',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: cs.primary,
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 4),
-                      ],
-                      Icon(
-                        Icons.filter_alt_rounded,
-                        size: 16,
-                        color: active
-                            ? cs.primary
-                            : cs.onSurfaceVariant.withAlpha(160),
                       ),
                     ],
                   ),
@@ -190,6 +190,7 @@ class FilterRow extends StatelessWidget {
                 ),
               ),
             ),
+          ?action,
         ],
       ),
     );

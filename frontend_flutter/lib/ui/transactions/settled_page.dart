@@ -119,11 +119,13 @@ class _SettledPageState extends State<SettledPage> {
     return Column(
       children: [
         // ── Filter row ────────────────────────────────────────────────────
-        FilterRow(
-          app: app,
-          showBudgets: true,
-          onChanged: _onFiltersChanged,
-        ),
+        // Nothing to filter in an empty list, unless a filter is what emptied it
+        if (app.settled.isNotEmpty || app.hasFilters)
+          FilterRow(
+            app: app,
+            showBudgets: true,
+            onChanged: _onFiltersChanged,
+          ),
 
         if (_opening || (list.isEmpty && !app.settledPage.isLoadingMore))
           Expanded(
@@ -534,7 +536,7 @@ class _ReadBody extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Row 1: amount  account                       edit icon
+            // Row 1: amount  account          edit icon (expanded)  arrow
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -555,21 +557,34 @@ class _ReadBody extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                if (onEdit != null) ...[
-                  const SizedBox(width: 6),
+                // As high as the amount, so the row doesn't grow with it
+                if (expanded && onEdit != null)
                   GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: onEdit,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(5),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Icon(Icons.edit_outlined,
+                            size: 14, color: cs.onSurfaceVariant),
                       ),
-                      child: Icon(Icons.edit_outlined,
-                          size: 12, color: cs.onSurfaceVariant),
                     ),
-                  ),
-                ],
+                  )
+                else
+                  const SizedBox(width: 6),
+                // Last in the row, so it stays in place when expanded
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: cs.onSurfaceVariant,
+                ),
               ],
             ),
 
@@ -598,13 +613,6 @@ class _ReadBody extends StatelessWidget {
                   du.formatDate(tx.transactionDate),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: cs.onSurfaceVariant.withAlpha(150)),
-                ),
-                Icon(
-                  expanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 16,
-                  color: cs.onSurfaceVariant.withAlpha(150),
                 ),
               ],
             ),

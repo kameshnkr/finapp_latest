@@ -9,6 +9,7 @@ import '../../core/snack_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import 'delete_upload_sheet.dart';
 import 'settled_periods_dialog.dart';
 import 'transaction_details.dart';
 // ── Date-section helpers ───────────────────────────────────────────────────────
@@ -157,6 +158,12 @@ class DraftsPage extends StatefulWidget {
 class _DraftsPageState extends State<DraftsPage> {
   bool _selectMode = false;
   final Set<String> _selected = {};
+  // "Select all" may first have to load older drafts. The number goes up when
+  // that is no longer wanted.
+  bool _selectingAll = false;
+  int _selectAllRun = 0;
+  // The user ticked "Select all", and has unticked nothing since.
+  bool _pickedAll = false;
 
   bool _settling = false;
   bool _committing = false;
@@ -218,6 +225,8 @@ class _DraftsPageState extends State<DraftsPage> {
 
   void _openSettle(List<TransactionDto> drafts, {String? forId}) {
     if (drafts.isEmpty) return;
+    // Nothing may be added to what is being settled
+    _stopSelectingAll();
     setState(() {
       _settling = true;
       _step = _Step.type;
@@ -254,12 +263,25 @@ class _DraftsPageState extends State<DraftsPage> {
     });
   }
 
+  /// A long press on a draft: pick several, starting with that one.
+  void _startSelecting(TransactionDto tx) {
+    if (_committing) return;
+    _closeSettle();
+    setState(() {
+      _selectMode = true;
+      _activeId = null;
+      _selected.add(tx.id);
+    });
+  }
+
   /// Drafts picked for settling may no longer be on screen, so nothing stays
   /// picked: a hidden draft must never be settled.
   void _onFiltersChanged() {
     _closeSettle();
+    _stopSelectingAll();
     setState(() {
       _selected.clear();
+      _pickedAll = false;
       _activeId = null;
     });
     _hasScrolled = false;
@@ -276,6 +298,7 @@ class _DraftsPageState extends State<DraftsPage> {
       _categoryId = null;
       _isUnallocated = false;
       _selected.clear();
+      _pickedAll = false;
       _selectMode = false;
       _activeId = null;
     });
@@ -299,6 +322,66 @@ class _DraftsPageState extends State<DraftsPage> {
         selectable.every((tx) => _selected.contains(tx.id));
   }
 
+  /// The direction to pick from a mixed [group]: that of what is already ticked,
+  /// else the one with more drafts, or debits when equal.
+  String _directionFor(
+      List<TransactionDto> group, List<TransactionDto> drafts) {
+    for (final tx in drafts) {
+      if (_selected.contains(tx.id)) return tx.direction;
+    }
+    final credits = group.where((tx) => tx.direction == 'credit').length;
+    return credits > group.length - credits ? 'credit' : 'debit';
+  }
+
+  void _stopSelectingAll() {
+    _selectAllRun++;
+    _selectingAll = false;
+  }
+
+  /// Ticks every draft the filters match, including those not loaded yet, or
+  /// unticks them all if "Select all" is [ticked].
+  Future<void> _selectAll(AppController app, {required bool ticked}) async {
+    if (ticked) {
+      setState(() {
+        _selected.clear();
+        _pickedAll = false;
+      });
+      return;
+    }
+    final run = ++_selectAllRun;
+    setState(() => _selectingAll = true);
+    final loaded = await app.loadAllDrafts();
+    if (!mounted || run != _selectAllRun) return;
+    final drafts = app.drafts;
+    final direction = _directionFor(drafts, drafts);
+    setState(() {
+      _selectingAll = false;
+      if (loaded) {
+        _pickedAll = true;
+        _selected.addAll(drafts
+            .where((tx) => tx.direction == direction)
+            .map((tx) => tx.id));
+      }
+    });
+    if (!loaded) {
+      showTopSnack(context, "Couldn't load all drafts. Please try again.");
+    } else if (drafts.any((tx) => tx.direction != direction)) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text('Selecting all $direction transactions, because debits '
+              "and credits can't be settled together."),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   /// Ticks or unticks a day. A day with both directions starts with the one
   /// that has more drafts, or debits when equal, unless something is already
   /// ticked: then that decides the direction.
@@ -309,7 +392,7 @@ class _DraftsPageState extends State<DraftsPage> {
       _toggleSelection(day, drafts);
       return;
     }
-    final creditsFirst = credits.length > debits.length;
+    final creditsFirst = _directionFor(day, drafts) == 'credit';
     setState(() => _selected
         .addAll((creditsFirst ? credits : debits).map((tx) => tx.id)));
     showTopSnack(
@@ -324,7 +407,10 @@ class _DraftsPageState extends State<DraftsPage> {
     final selectable = _selectable(group, drafts);
     final ids = selectable.map((tx) => tx.id);
     if (_allSelected(group, drafts)) {
-      setState(() => _selected.removeAll(ids.toList()));
+      setState(() {
+        _selected.removeAll(ids.toList());
+        _pickedAll = false;
+      });
       return;
     }
     setState(() => _selected.addAll(ids));
@@ -416,11 +502,47 @@ class _DraftsPageState extends State<DraftsPage> {
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
     final drafts = app.drafts;
+    // Not just because the only credit is ticked, say, while debits aren't
+    final selectAllTicked = !app.draftsPage.hasMore &&
+        drafts.isNotEmpty &&
+        (drafts.every((tx) => _selected.contains(tx.id)) ||
+            _pickedAll && _allSelected(drafts, drafts));
 
     return Column(
       children: [
         // ── Filter row ────────────────────────────────────────────────────
-        FilterRow(app: app, onChanged: _onFiltersChanged),
+        // Nothing to filter without any drafts, unless a filter is what hides them
+        if (drafts.isNotEmpty || app.hasFilters || app.draftCount > 0)
+          FilterRow(
+            app: app,
+            onChanged: _onFiltersChanged,
+            // Neither while settling: what is picked must stay as it is
+            action: _settling
+                ? null
+                : _selectMode
+                ? _SelectAll(
+                    checked: selectAllTicked,
+                    busy: _selectingAll,
+                    onTap: () => _selectAll(app, ticked: selectAllTicked),
+                  )
+                : (app.draftSummary?.uploadedCount ?? 0) > 0
+                ? Tooltip(
+                    message: 'Delete an upload',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => showDeleteUploadSheet(context),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
+          ),
 
         // ── Draft list ────────────────────────────────────────────────────
         Expanded(
@@ -504,6 +626,9 @@ class _DraftsPageState extends State<DraftsPage> {
                                   _showActiveCard();
                                 }
                               : () => _openSettle(drafts, forId: tx.id),
+                      // Already picking: a long press is then just a tap
+                      onLongPress:
+                          _selectMode ? null : () => _startSelecting(tx),
                     );
                   },
                 );
@@ -593,12 +718,12 @@ class _DraftsPageState extends State<DraftsPage> {
               _selectMode = true;
             }),
             onCancelMultiSelect: () => setState(() {
+              _stopSelectingAll();
               _selectMode = false;
               _selected.clear();
+              _pickedAll = false;
             }),
             onSettleSelected: () => _openSettle(drafts),
-            allSelected: _allSelected(drafts, drafts),
-            onSelectAll: () => _toggleSelection(drafts, drafts),
           ),
       ],
     );
@@ -701,8 +826,6 @@ class _BottomActionBar extends StatelessWidget {
     required this.onEnableMultiSelect,
     required this.onCancelMultiSelect,
     required this.onSettleSelected,
-    required this.allSelected,
-    required this.onSelectAll,
   });
 
   final List<TransactionDto> drafts;
@@ -713,8 +836,6 @@ class _BottomActionBar extends StatelessWidget {
   final VoidCallback onEnableMultiSelect;
   final VoidCallback onCancelMultiSelect;
   final VoidCallback onSettleSelected;
-  final bool allSelected;
-  final VoidCallback onSelectAll;
 
   @override
   Widget build(BuildContext context) {
@@ -782,7 +903,7 @@ class _BottomActionBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── Cancel | totals | Select All ─────────────────────────────
+          // ── Cancel | totals ──────────────────────────────────────────
           Row(
             children: [
               GestureDetector(
@@ -837,15 +958,8 @@ class _BottomActionBar extends StatelessWidget {
                         ],
                       ),
               ),
-              const SizedBox(width: 12),
-              _SelectChip(
-                label: 'Select All',
-                icon: allSelected
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                selected: allSelected,
-                onTap: onSelectAll,
-              ),
+              // As wide as the cross, to keep the totals in the middle
+              const SizedBox(width: 34),
             ],
           ),
           const SizedBox(height: 8),
@@ -870,52 +984,52 @@ class _BottomActionBar extends StatelessWidget {
   }
 }
 
-class _SelectChip extends StatelessWidget {
-  const _SelectChip({
-    required this.label,
-    required this.selected,
+/// Beside the filter while picking several.
+class _SelectAll extends StatelessWidget {
+  const _SelectAll({
+    required this.checked,
+    required this.busy,
     required this.onTap,
-    this.icon,
   });
 
-  final String label;
-  final bool selected;
+  final bool checked;
+  final bool busy;
   final VoidCallback onTap;
-  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? cs.primaryContainer : cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected
-                ? cs.primary.withAlpha(120)
-                : cs.outlineVariant.withAlpha(80),
-          ),
-        ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: busy ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 5, 2, 5),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[
-              Icon(icon,
-                  size: 13,
-                  color: selected ? cs.primary : cs.onSurfaceVariant),
-              const SizedBox(width: 4),
-            ],
             Text(
-              label,
+              'Select all',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: selected ? cs.primary : cs.onSurfaceVariant,
+                color: checked ? cs.primary : cs.onSurfaceVariant,
               ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox.square(
+              dimension: 18,
+              child: busy
+                  ? const Padding(
+                      padding: EdgeInsets.all(2),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      checked
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                      size: 18,
+                      color: checked ? cs.primary : cs.onSurfaceVariant,
+                    ),
             ),
           ],
         ),
@@ -1322,6 +1436,7 @@ class _DraftCard extends StatelessWidget {
     this.settleBudgetName,
     this.settleCategoryName,
     this.onTap,
+    this.onLongPress,
   });
 
   final TransactionDto tx;
@@ -1334,6 +1449,7 @@ class _DraftCard extends StatelessWidget {
   final String? settleBudgetName;
   final String? settleCategoryName;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   String _accountName() {
     for (final a in accounts) {
@@ -1382,6 +1498,7 @@ class _DraftCard extends StatelessWidget {
           color: cs.surfaceContainerLowest,
           child: InkWell(
             onTap: onTap,
+            onLongPress: onLongPress,
             child: IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -89,6 +89,10 @@ export async function getDraftSummary(userId: bigint) {
   return txRepo.getDraftSummary(pool, userId);
 }
 
+export async function listDraftUploads(userId: bigint) {
+  return txRepo.listDraftUploads(pool, userId);
+}
+
 export async function listForUser(userId: bigint, status: TxStatus) {
   const rows = await txRepo.listTransactions(pool, userId, status);
   return rows.map(serializeTx);

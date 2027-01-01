@@ -131,6 +131,8 @@ export async function listTransactionsPaged(
 
 export type DraftSummary = {
   count: number;
+  /** How many of them came from a statement. */
+  uploadedCount: number;
   oldestDate: string | null; // YYYY-MM-DD
   latestDate: string | null; // YYYY-MM-DD
 };
@@ -139,6 +141,7 @@ export type DraftSummary = {
 export async function getDraftSummary(db: Db, userId: bigint): Promise<DraftSummary> {
   const r = await db.query<DraftSummary>(
     `SELECT COUNT(*)::int AS count,
+            (COUNT(*) FILTER (WHERE source = 'statement'))::int AS "uploadedCount",
             MIN(transaction_date) AS "oldestDate",
             MAX(transaction_date) AS "latestDate"
      FROM transactions
@@ -146,6 +149,58 @@ export async function getDraftSummary(db: Db, userId: bigint): Promise<DraftSumm
     [userId]
   );
   return r.rows[0]!;
+}
+
+/** The drafts left of one statement upload. */
+export type DraftUpload = {
+  /** Id of one of its drafts, which stands for the whole upload. */
+  id: string;
+  accountId: string;
+  count: number;
+  fromDate: string; // YYYY-MM-DD
+  toDate: string; // YYYY-MM-DD
+  uploadedAt: Date;
+};
+
+/**
+ * Statement uploads that still have drafts, newest first. Everything an upload
+ * adds is saved in one DB transaction, so its rows share the same created_at.
+ */
+export async function listDraftUploads(db: Db, userId: bigint): Promise<DraftUpload[]> {
+  const r = await db.query<DraftUpload>(
+    `SELECT MIN(id)::text AS id,
+            account_id::text AS "accountId",
+            COUNT(*)::int AS count,
+            MIN(transaction_date) AS "fromDate",
+            MAX(transaction_date) AS "toDate",
+            created_at AS "uploadedAt"
+     FROM transactions
+     WHERE user_id = $1 AND status = 'draft' AND source = 'statement'
+       AND transaction_date IS NOT NULL
+     GROUP BY account_id, created_at
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+  return r.rows;
+}
+
+/**
+ * Deletes the drafts of the upload that [txId] belongs to. Settled ones stay.
+ * Returns how many were deleted.
+ */
+export async function deleteDraftUpload(db: Db, userId: bigint, txId: bigint): Promise<number> {
+  const r = await db.query(
+    `DELETE FROM transactions t
+     USING transactions u
+     WHERE u.id = $2 AND u.user_id = $1 AND u.source = 'statement'
+       AND t.user_id = $1
+       AND t.account_id = u.account_id
+       AND t.created_at = u.created_at
+       AND t.source = 'statement'
+       AND t.status = 'draft'`,
+    [userId, txId]
+  );
+  return r.rowCount ?? 0;
 }
 
 export async function listTransactions(

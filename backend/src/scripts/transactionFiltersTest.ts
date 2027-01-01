@@ -16,8 +16,8 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import { deleteCategory } from "../services/budgetService.js";
-import { getDraftSummary, listForUserPaged } from "../services/transactionQueryService.js";
-import { createDraft, settleDrafts } from "../services/transactionService.js";
+import { getDraftSummary, listDraftUploads, listForUserPaged } from "../services/transactionQueryService.js";
+import { createDraft, deleteDraftUpload, settleDrafts } from "../services/transactionService.js";
 import type { TxStatus } from "../types/domain.js";
 import { startOfDayIso } from "../utils/calendarDate.js";
 
@@ -161,12 +161,61 @@ async function main(): Promise<void> {
   // ───────────────────────────────────────────────────────────────────────
   console.log("\n4. Draft summary");
   check("4a. counts drafts only, not settled ones", await getDraftSummary(user),
-    { count: 3, oldestDate: "2026-01-21", latestDate: "2026-01-22" });
+    { count: 3, uploadedCount: 0, oldestDate: "2026-01-21", latestDate: "2026-01-22" });
   await createDraft(user, account, "debit", "12.00", null, "2023-05-06");
   check("4b. includes drafts older than the list's default range", await getDraftSummary(user),
-    { count: 4, oldestDate: "2023-05-06", latestDate: "2026-01-22" });
+    { count: 4, uploadedCount: 0, oldestDate: "2023-05-06", latestDate: "2026-01-22" });
   check("4c. another user has none", await getDraftSummary(other),
-    { count: 0, oldestDate: null, latestDate: null });
+    { count: 0, uploadedCount: 0, oldestDate: null, latestDate: null });
+
+  // ───────────────────────────────────────────────────────────────────────
+  console.log("\n5. Deleting an upload");
+  const bank = (await accountRepo.insertAccount(pool, user, "Bank", "500", "bank")).id;
+  const item = (tag: string, amount: string, date: string) => ({
+    direction: "debit" as const, amount, description: "x", descriptionReadable: null,
+    transactionDate: date, statementSeq: 0, balanceAfter: null, fingerprint: `txfilters_${RUN_TAG}_${tag}`,
+  });
+  /** Like confirming an import: its rows, then an adjustment entry on its own. */
+  const upload = async (tag: string, amounts: string[]) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await txRepo.insertStatementDrafts(client, user, bank,
+        amounts.map((a, i) => item(`${tag}_${i}`, a, `2026-01-0${i + 1}`)));
+      await txRepo.insertStatementDrafts(client, user, bank, [item(`${tag}_adj`, "0.50", "2026-01-09")]);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+  };
+  const uploads = async () =>
+    (await listDraftUploads(user)).map((u) => [u.accountId === bank.toString(), u.count, u.fromDate, u.toDate]);
+  const bankDrafts = () => readAll("draft", 100, { accountIds: [bank] });
+  const rejects = (run: () => Promise<unknown>) => run().then(() => "ok", (e: { status?: number }) => e.status ?? String(e));
+
+  await upload("first", ["21.00", "22.00", "23.00"]);
+  await upload("second", ["31.00"]);
+  check("5a. newest first, each with its adjustment entry; manual drafts are left out", await uploads(),
+    [[true, 2, "2026-01-01", "2026-01-09"], [true, 4, "2026-01-01", "2026-01-09"]]);
+  check("5b. counted in the summary", (await getDraftSummary(user)).uploadedCount, 6);
+
+  const first = BigInt((await listDraftUploads(user))[1]!.id);
+  await settleDrafts(user, [first], "expense", null, null, "2026-01-31");
+  const balance = async () => (await accountRepo.getAccountForUser(pool, user, bank))!.total_balance;
+  const before = await balance();
+  check("5c. another user can't delete it", await rejects(() => deleteDraftUpload(other, first)), 404);
+  const manual = await createDraft(user, account, "debit", "13.00", null, "2026-01-02");
+  check("5d. a manual draft is not an upload", await rejects(() => deleteDraftUpload(user, manual.id)), 404);
+  check("5e. deletes the rest, even if the draft standing for it was settled", await deleteDraftUpload(user, first), 3);
+  check("5f. the other upload stays", await bankDrafts(), ["0.50", "31.00"]);
+  check("5g. the settled one stays", (await readAll("settled", 100, { accountIds: [bank] })).length, 1);
+  check("5h. the balance stays", await balance(), before);
+  check("5i. manual drafts stay", (await getDraftSummary(user)).count, 7);
+  check("5j. nothing left to delete", await rejects(() => deleteDraftUpload(user, first)), 404);
+
+  await txRepo.insertStatementDrafts(pool, user, bank,
+    ["21.00", "22.00", "23.00"].map((a, i) => item(`first_${i}`, a, `2026-01-0${i + 1}`)));
+  check("5k. uploading again brings back only the deleted ones", (await uploads())[0]?.[1], 2);
 }
 
 async function cleanup(): Promise<void> {

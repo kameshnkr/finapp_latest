@@ -63,6 +63,24 @@ class FinappApi {
     return DraftSummaryDto.fromJson(j);
   }
 
+  /// Newest first.
+  Future<List<DraftUploadDto>> fetchDraftUploads() async {
+    final j =
+        await _client.getJson('/api/transactions/drafts/uploads')
+            as Map<String, dynamic>;
+    return (j['uploads'] as List<dynamic>)
+        .map((e) => DraftUploadDto.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Returns how many drafts were deleted.
+  Future<int> deleteDraftUpload(String uploadId) async {
+    final j =
+        await _client.deletePath('/api/transactions/drafts/uploads/$uploadId')
+            as Map<String, dynamic>;
+    return j['deleted'] as int;
+  }
+
   /// [budgetId] can be [TransactionFilter.unallocated]. [categoryIds] matches any of them.
   Future<TransactionPageDto> fetchSettled({
     required String from,

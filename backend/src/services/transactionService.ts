@@ -49,6 +49,13 @@ export async function createDraft(
   }
 }
 
+/** Drafts don't count towards any balance or budget, so nothing else changes. */
+export async function deleteDraftUpload(userId: bigint, uploadId: bigint): Promise<number> {
+  const deleted = await txRepo.deleteDraftUpload(pool, userId, uploadId);
+  if (deleted === 0) throw new HttpError(404, "This upload has no drafts left");
+  return deleted;
+}
+
 /** How many settled transactions landed in one period of their budget. */
 export type SettledPeriod = {
   startDate: CalendarDate | null;
