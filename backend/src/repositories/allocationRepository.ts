@@ -26,6 +26,22 @@ export async function listAllocationsForAccounts(
   return r.rows;
 }
 
+/** Every account with every budget, at 0. Existing ones are left alone. */
+export async function insertEmptyAllocations(
+  client: Pool | PoolClient,
+  accountIds: bigint[],
+  budgetIds: bigint[]
+): Promise<void> {
+  const pairs = accountIds.flatMap((a) => budgetIds.map((b) => ({ id: nextId(), a, b })));
+  await client.query(
+    `INSERT INTO account_budget_allocations (id, account_id, budget_id, amount)
+     SELECT id, account_id, budget_id, 0
+     FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) AS p(id, account_id, budget_id)
+     ON CONFLICT (account_id, budget_id) DO NOTHING`,
+    [pairs.map((p) => p.id), pairs.map((p) => p.a), pairs.map((p) => p.b)]
+  );
+}
+
 export async function upsertAllocation(
   client: Pool | PoolClient,
   accountId: bigint,

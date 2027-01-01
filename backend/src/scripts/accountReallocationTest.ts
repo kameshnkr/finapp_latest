@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   const acc = await accountRepo.insertAccount(pool, user.id, "Old", "1000");
   await allocationRepo.upsertAllocation(pool, acc.id, food.id, "500");
   const renamed = await updateAccount(user.id, acc.id, { name: "New", version: 1 });
-  check("only the name changes", [renamed.name, Number(renamed.totalBalance), renamed.version], ["New", 1000, 2]);
+  check("only the name changes", [renamed.name, Number(renamed.totalBalance), renamed.version], ["New Account", 1000, 2]);
   check("budgets stay", Number(await allocationRepo.getAllocationAmount(pool, acc.id, food.id)), 500);
   const stale = await updateAccount(user.id, acc.id, { name: "Newer", version: 1 }).catch((e) => e.status);
   check("stale version", stale, 409);

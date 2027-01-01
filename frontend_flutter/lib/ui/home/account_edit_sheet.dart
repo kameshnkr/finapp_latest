@@ -6,6 +6,7 @@ import '../../data/models/models.dart';
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import '../../utils/names.dart';
 import '../widgets/account_type_picker.dart';
 import 'account_type_dialog.dart';
 import 'move_funds_screen.dart';
@@ -108,6 +109,18 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
 
     _seedIfNeeded(account);
 
+    // An older name stays as it is until it is changed
+    final hint = _saving || _name.text.trim() == account.name
+        ? noNameHint
+        : nameHint(
+            _name.text,
+            name: formatAccountName(_name.text, accountType: _type),
+            taken: [
+              for (final a in accounts)
+                if (a.id != account.id) a.name,
+            ],
+          );
+
     final balance = double.tryParse(account.totalBalance) ?? 0;
     final totalAlloc = _totalAllocated(account.allocations);
     final unallocated = balance - totalAlloc;
@@ -157,7 +170,9 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                   ),
                   const SizedBox(width: 4),
                   FilledButton(
-                    onPressed: _saving ? null : () => _save(account),
+                    onPressed: _saving || hint.error != null
+                        ? null
+                        : () => _save(account),
                     child: const Text('Save'),
                   ),
                   const SizedBox(width: 8),
@@ -186,10 +201,17 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                         child: TextField(
                           controller: _name,
                           textCapitalization: TextCapitalization.words,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
-                            hintText: 'e.g. HDFC Savings',
+                            hintText: _type == 'cash'
+                                ? 'e.g. Cash Wallet'
+                                : 'e.g. HDFC Account',
+                            helperText: hint.helper,
+                            helperMaxLines: 2,
+                            errorText: hint.error,
+                            errorMaxLines: 2,
                           ),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                     ],

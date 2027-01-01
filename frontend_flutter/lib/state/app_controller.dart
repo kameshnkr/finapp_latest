@@ -55,6 +55,9 @@ class AppController extends ChangeNotifier {
   String? error;
   bool loading = false;
 
+  /// Whether to explain the data a new user starts with, until they close that.
+  bool showWelcome = false;
+
   /// Paginated state for drafts and settled lists.
   TxPageState draftsPage = const TxPageState();
   TxPageState settledPage = const TxPageState();
@@ -119,10 +122,12 @@ class AppController extends ChangeNotifier {
     if (t == null || t.isEmpty) return;
     _client.token = t;
     _token = t;
+    showWelcome = await _session.loadShowWelcome();
     try {
       await refreshAll();
       notifyListeners();
     } catch (_) {
+      showWelcome = false;
       await _session.clear();
       _client.token = null;
       _token = null;
@@ -137,10 +142,18 @@ class AppController extends ChangeNotifier {
     _token = token;
     _setDefaultFilters();
     await _session.saveToken(token);
+    showWelcome = res['createdDefaults'] as bool? ?? false;
+    await _session.saveShowWelcome(showWelcome);
     final u = res['user'] as Map<String, dynamic>;
     user = UserDto.fromJson(u);
     await refreshAll();
     notifyListeners();
+  }
+
+  Future<void> closeWelcome() async {
+    showWelcome = false;
+    notifyListeners();
+    await _session.saveShowWelcome(false);
   }
 
   Future<void> logout() async {
@@ -151,6 +164,7 @@ class AppController extends ChangeNotifier {
     _client.token = null;
     _token = null;
     user = null;
+    showWelcome = false;
     accounts = [];
     budgets = [];
     draftsPage = const TxPageState();

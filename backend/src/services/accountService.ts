@@ -4,6 +4,7 @@ import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import type { AccountRow } from "../repositories/accountRepository.js";
 import type { AccountType } from "../types/domain.js";
+import { formatAccountName } from "../utils/names.js";
 import { HttpError } from "../utils/errors.js";
 
 export async function listAccountsWithAllocations(userId: bigint) {
@@ -197,8 +198,16 @@ export async function updateAccount(
 ) {
   const acc = await accountRepo.getAccountForUser(pool, userId, accountId);
   if (!acc) throw new HttpError(404, "Account not found");
+  // Only a new name is formatted: older ones stay until they are changed
+  const renamed = body.name !== acc.name;
+  const name = renamed
+    ? formatAccountName(body.name, body.accountType ?? acc.account_type)
+    : acc.name;
+  if (renamed && (await accountRepo.accountNameExists(pool, userId, name, accountId))) {
+    throw new HttpError(409, `You already have ${name}`);
+  }
   const updated = await accountRepo.updateAccountDetails(
-    pool, userId, accountId, body.name, body.accountType ?? null, body.version
+    pool, userId, accountId, name, body.accountType ?? null, body.version
   );
   if (!updated) throw new HttpError(409, "Version conflict");
   return serializeAccount(updated);

@@ -57,6 +57,11 @@ class _Server {
   Future<List<String>> Function(Map<String, String> query)? onSettled;
   bool hasMore = false;
 
+  /// Of the first budget. One that is posted moves to its categories.
+  List<String> recommended = [];
+  final addedCategories = <Map<String, dynamic>>[];
+  bool addFails = false;
+
   /// Dates of the current period of every budget, as the backend sends them.
   String? periodStart, periodEnd;
   String pastSpent = '10.00';
@@ -71,9 +76,28 @@ class _Server {
         case '/api/budgets/':
           return ok({
             'budgets': [
-              for (final b in _budgets) {...b, 'periodStart': periodStart, 'periodEnd': periodEnd},
+              for (final b in _budgets)
+                {
+                  ...b, 'periodStart': periodStart, 'periodEnd': periodEnd,
+                  if (b['id'] == '1') ...{
+                    'categories': [
+                      ...b['categories'] as List,
+                      for (final c in addedCategories) _category(c['name'] as String, c['name'] as String),
+                    ],
+                    'recommendedCategories': [
+                      for (final name in recommended)
+                        {'name': name, 'categoryType': name.startsWith('House') ? 'fixed' : 'variable'},
+                    ],
+                  },
+                },
             ],
           });
+        case '/api/budgets/1/categories':
+          if (addFails) return http.Response('no', 500);
+          final c = jsonDecode(request.body) as Map<String, dynamic>;
+          addedCategories.add(c);
+          recommended.remove(c['name']);
+          return ok({'budgets': []});
         case '/api/budgets/1/periods':
           Map<String, dynamic> period(String id, String? start, String end) => {
                 'id': id, 'startDate': start, 'endDate': end, 'estimated': '0', 'spent': pastSpent,
@@ -614,6 +638,58 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       return openWith(tester, s, BudgetDetailScreen(budgetId: '1', onShowAccounts: () {}));
     }
+
+    testWidgets('budget: recommended categories can be added', (tester) async {
+      final s = _Server()..recommended = ['House Rent', 'Milk'];
+      await openBudget(tester, s);
+      expect(find.text('Milk'), findsNothing, reason: 'closed at first');
+      await tap(tester, find.text('Other recommended categories (2)'));
+      expect(find.text('Milk'), findsOneWidget);
+
+      s.addFails = true;
+      await tap(tester, find.text('Add').last);
+      expect(find.text("Couldn't add Milk. Please try again."), findsOneWidget);
+      expect(find.text('Other recommended categories (2)'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      s.addFails = false;
+      await tap(tester, find.text('Add').first);
+      expect(s.addedCategories.single,
+          {'name': 'House Rent', 'estimated': '0', 'categoryType': 'fixed'});
+      expect(find.text('Other recommended categories (1)'), findsOneWidget, reason: 'stays open');
+      expect(find.text('House Rent'), findsOneWidget, reason: 'now one of the categories');
+      await tester.pump(const Duration(seconds: 4));
+      await tap(tester, find.text('Add'));
+      expect(find.textContaining('Other recommended categories'), findsNothing);
+      expect(find.text('Milk'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('budget: the last category stays, and a new name is previewed', (tester) async {
+      phone(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openWith(tester, _Server(), BudgetDetailScreen(budgetId: '2', onShowAccounts: () {}));
+      await tap(tester, find.byTooltip('Delete'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('A budget needs at least one category'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+
+      await tap(tester, find.text('Edit'));
+      expect(find.textContaining('Will be saved as'), findsNothing);
+      final field = find.byType(TextField).first;
+      await tester.enterText(field, 'goa trip');
+      await tester.pumpAndSettle();
+      expect(find.text('Will be saved as Goa Trip Budget'), findsOneWidget);
+      await tester.enterText(field, 'budget 3');
+      await tester.pumpAndSettle();
+      expect(find.text('You already have Budget 3'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save Changes')).onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('budget: a category opens its transactions of the current period', (tester) async {
       final today = DateUtils.dateOnly(DateTime.now());

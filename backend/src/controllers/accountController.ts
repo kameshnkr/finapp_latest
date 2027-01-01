@@ -36,7 +36,7 @@ const reallocateSchema = z.object({
 });
 
 const createSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   accountType: accountTypeSchema.default("bank"),
 });
 

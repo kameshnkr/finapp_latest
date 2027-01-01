@@ -17,6 +17,8 @@ export async function login(req: Request, res: Response): Promise<void> {
   res.json({
     token: result.token,
     user: { id: result.userId.toString(), email: result.email },
+    // The app then explains where these budgets and accounts come from
+    createdDefaults: result.createdDefaults,
   });
 }
 

@@ -47,6 +47,12 @@ const _Tone _amber = (
   text: Color(0xFF92400E),
   strong: Color(0xFFB45309),
 );
+const _Tone _blue = (
+  background: Color(0xFFE8F0FE),
+  border: Color(0xFFB3CDFB),
+  text: Color(0xFF1E3A6E),
+  strong: AppColors.amount,
+);
 const _Tone _red = (
   background: Color(0xFFFEECEC),
   border: Color(0xFFF8B4B4),
@@ -54,9 +60,12 @@ const _Tone _red = (
   strong: AppColors.loss,
 );
 
-/// Amber for pending drafts, red for anything negative.
-_Tone _toneOf(HomeIssue issue) =>
-    issue.action == HomeIssueAction.settleDrafts ? _amber : _red;
+/// Blue for information, amber for pending drafts, red for anything negative.
+_Tone _toneOf(HomeIssue issue) => switch (issue.action) {
+  HomeIssueAction.gotIt => _blue,
+  HomeIssueAction.settleDrafts => _amber,
+  _ => _red,
+};
 
 class _IssuePages extends StatefulWidget {
   const _IssuePages({
@@ -255,7 +264,9 @@ class _IssuePagesState extends State<_IssuePages> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    Icons.error_rounded,
+                    issue.action == HomeIssueAction.gotIt
+                        ? Icons.info_rounded
+                        : Icons.error_rounded,
                     size: _iconSize,
                     color: tone.strong,
                   ),

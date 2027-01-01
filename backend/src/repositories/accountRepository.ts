@@ -33,7 +33,7 @@ export async function listAccounts(
 ): Promise<AccountRow[]> {
   const r = await pool.query<AccountRow>(
     `SELECT id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at
-     FROM accounts WHERE user_id = $1 ORDER BY created_at ASC`,
+     FROM accounts WHERE user_id = $1 ORDER BY created_at ASC, id ASC`,
     [userId]
   );
   return r.rows;
@@ -79,13 +79,29 @@ export async function insertAccount(
   accountType: AccountType = "bank"
 ): Promise<AccountRow> {
   const id = nextId();
+  // clock_timestamp() keeps the order of those created in one transaction
   const r = await client.query<AccountRow>(
-    `INSERT INTO accounts (id, user_id, name, total_balance, account_type)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO accounts (id, user_id, name, total_balance, account_type, created_at)
+     VALUES ($1, $2, $3, $4, $5, clock_timestamp())
      RETURNING id, user_id, name, total_balance::text, account_type, description, version, created_at, updated_at`,
     [id, userId, name, totalBalance, accountType]
   );
   return r.rows[0]!;
+}
+
+/** Whether another account than [exceptId] has this name, ignoring case. */
+export async function accountNameExists(
+  db: Db,
+  userId: bigint,
+  name: string,
+  exceptId: bigint | null = null
+): Promise<boolean> {
+  const r = await db.query(
+    `SELECT 1 FROM accounts
+     WHERE user_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3::bigint LIMIT 1`,
+    [userId, name, exceptId]
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 /** accountType null keeps the current one. */

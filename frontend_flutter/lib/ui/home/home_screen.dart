@@ -217,7 +217,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   final _budgetToShow = ValueNotifier<String?>(null);
 
   // The messages come a little after everything else, to be noticed.
-  static const _issuesDelay = Duration(seconds: 2);
+  static const _issuesDelay = Duration(seconds: 3);
   Timer? _issuesTimer;
   bool _showIssues = false;
 
@@ -252,6 +252,10 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   }
 
   void _dismiss(HomeIssue issue) {
+    if (issue.action == HomeIssueAction.gotIt) {
+      context.read<AppController>().closeWelcome(); // for good
+      return;
+    }
     final timer = Timer(_dismissedFor, () => _undoDismiss(issue.key));
     setState(() => _dismissed[issue.key] = (at: DateTime.now(), timer: timer));
   }
@@ -320,6 +324,8 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
 
   void _onIssueAction(HomeIssue issue) {
     switch (issue.action) {
+      case HomeIssueAction.gotIt:
+        _dismiss(issue);
       case HomeIssueAction.settleDrafts:
       case HomeIssueAction.settleDraftsFirst:
         _openDrafts();
@@ -345,7 +351,10 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
     final draftCount = app.draftCount;
-    final allIssues = findHomeIssues(app.accounts, draftCount);
+    final allIssues = [
+      if (app.showWelcome) welcomeIssue,
+      ...findHomeIssues(app.accounts, draftCount),
+    ];
     final issues = [
       if (_showIssues)
         for (final i in allIssues)

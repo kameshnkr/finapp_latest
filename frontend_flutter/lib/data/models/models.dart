@@ -123,6 +123,9 @@ class ArchivedCategoryDto {
       );
 }
 
+/// A default category the budget doesn't have, offered to be added.
+typedef RecommendedCategory = ({String name, String categoryType});
+
 class BudgetDto {
   BudgetDto({
     required this.id,
@@ -137,6 +140,7 @@ class BudgetDto {
     required this.version,
     required this.categories,
     this.archivedCategories = const [],
+    this.recommendedCategories = const [],
   });
 
   final String id;
@@ -155,6 +159,7 @@ class BudgetDto {
   final int version;
   final List<CategoryDto> categories;
   final List<ArchivedCategoryDto> archivedCategories;
+  final List<RecommendedCategory> recommendedCategories;
 
   factory BudgetDto.fromJson(Map<String, dynamic> j) {
     final cats = (j['categories'] as List<dynamic>? ?? [])
@@ -175,6 +180,13 @@ class BudgetDto {
       archivedCategories: (j['archivedCategories'] as List<dynamic>? ?? [])
           .map((e) => ArchivedCategoryDto.fromJson(e as Map<String, dynamic>))
           .toList(),
+      recommendedCategories: [
+        for (final e in j['recommendedCategories'] as List<dynamic>? ?? [])
+          (
+            name: e['name'] as String,
+            categoryType: e['categoryType'] as String? ?? 'variable',
+          ),
+      ],
     );
   }
 }

@@ -27,7 +27,7 @@ const resetScheduleSchema = z
 
 const updateMetaSchema = z
   .object({
-    name: z.string().min(1),
+    name: z.string().trim().min(1),
     reset_type: z.enum(["scheduled", "manual"]),
     reset_schedule: resetScheduleSchema.nullable().optional(),
     version: z.number().int().positive(),
@@ -47,7 +47,7 @@ const categoryUpsertSchema = z.object({
 
 const createBudgetSchema = z
   .object({
-    name: z.string().min(1),
+    name: z.string().trim().min(1),
     reset_type: z.enum(["scheduled", "manual"]).default("manual"),
     reset_schedule: resetScheduleSchema.nullable().optional(),
   })

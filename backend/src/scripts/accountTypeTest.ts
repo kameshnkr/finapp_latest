@@ -56,7 +56,7 @@ async function main(): Promise<void> {
 
   console.log("\nTypes");
   await ensureDefaultDataForUser(user);
-  check("the first accounts are bank", (await accounts()).map((a) => a.accountType), ["bank", "bank"]);
+  check("two bank accounts and one cash to start with", (await accounts()).map((a) => a.accountType), ["bank", "bank", "cash"]);
   const bank = (await createAccount(user, "Bank")).id;
   check("so is a new one", (await find(bank)).accountType, "bank");
   const cash = (await createAccount(user, "Wallet", "cash")).id;

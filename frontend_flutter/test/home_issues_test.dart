@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// [budgets] maps a budget name (also used as its id) to its amount.
 Map<String, dynamic> _json(String name, String balance, Map<String, String> budgets,
@@ -41,6 +42,7 @@ class _Server {
   String oldest = _iso(DateTime.now());
   final draftQueries = <Map<String, String>>[];
   int accountLoads = 0;
+  bool createdDefaults = false;
 
   /// Budgets on the Budgets tab, by name.
   List<String> budgets = [];
@@ -48,6 +50,8 @@ class _Server {
   late final client = ApiClient(httpClient: MockClient((request) async {
     http.Response ok(Object body) => http.Response(jsonEncode(body), 200);
     switch (request.url.path) {
+      case '/api/auth/login':
+        return ok({'token': 't', 'user': {'id': '1', 'email': 'a@b.c'}, 'createdDefaults': createdDefaults});
       case '/api/accounts/':
         accountLoads++;
         return ok({'accounts': accounts});
@@ -92,7 +96,7 @@ class _Server {
     await app.refreshAll();
     await tester.pumpAndSettle();
     if (!wait) return;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
   }
 }
@@ -331,15 +335,47 @@ void main() {
       }
     });
 
-    testWidgets('come 2 seconds after the budgets', (tester) async {
+    testWidgets('come 3 seconds after the budgets', (tester) async {
       final s = _Server()..draftCount = 1..accounts = [_json('HDFC', '100', {})];
       await s.open(tester, wait: false);
       expect(find.text('Add New Budget'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump(const Duration(milliseconds: 2500));
       expect(find.byType(HomeIssuesBar), findsNothing);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(HomeIssuesBar), findsOneWidget);
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('a new user is told about the data they start with, until closed', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final s = _Server()..accounts = [_json('HDFC', '0', {})]..createdDefaults = true;
+      await s.app.login('a@b.c', '1');
+      await s.open(tester, wait: false);
+      final message = find.textContaining('pre-created for your reference');
+      await tester.pump(const Duration(milliseconds: 2500));
+      expect(message, findsNothing, reason: 'only after 3 seconds');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(message, findsOneWidget);
+
+      // Not closed, it is there again after a restart
+      final restarted = AppController(apiClient: s.client);
+      await restarted.tryRestoreSession();
+      expect(restarted.showWelcome, isTrue);
+
+      await tester.tap(find.text('Got It'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeIssuesBar), findsNothing);
+      await restarted.tryRestoreSession();
+      expect(restarted.showWelcome, isFalse);
+      await tester.pump(const Duration(minutes: 11));
+      await tester.pumpAndSettle();
+      expect(message, findsNothing);
+
+      // Nor for a user who has data already
+      s.createdDefaults = false;
+      await s.app.login('a@b.c', '1');
+      expect(s.app.showWelcome, isFalse);
     });
 
     testWidgets('dismissed one by one, each for 10 minutes', (tester) async {
@@ -514,7 +550,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 2)); // nothing was loaded before
+      await tester.pump(const Duration(seconds: 3)); // nothing was loaded before
       await tester.pumpAndSettle();
       expect(find.textContaining('3 drafts pending'), findsOneWidget);
       expect(s.accountLoads, loads + 1);
