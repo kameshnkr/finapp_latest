@@ -168,7 +168,7 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
     final id = await showBudgetPicker(
       context,
       title: 'Choose Account',
-      note: noBalance ? const _AccountsTabNote() : null,
+      note: noBalance ? const _TabsNote() : null,
       // Only where money can come from: ₹0 would look like an empty account
       showAmounts: false,
       iconOf: (id) => _accountIcon(others.firstWhere((a) => a.id == id)),
@@ -209,6 +209,8 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
     final total = totalOf(widget.budgetId, accounts);
     // Mostly a new user, before the first statement
     final noBalance = accounts.every((a) => _sourcesIn(a) == null);
+    // Nothing to do in Unallocated then but to go where the note says
+    final onlyNote = !isBudget && noBalance && listed.isEmpty;
     void addAccount() => _addAccount(others, noBalance: noBalance);
     const buttonSize = Size.fromHeight(44);
 
@@ -240,7 +242,7 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
                         child: Text(
                           isBudget
                               ? 'Funds Available'
-                              : 'Funds not allocated to any budget',
+                              : 'Not allocated funds',
                           style: theme.textTheme.bodySmall
                               ?.copyWith(color: cs.onSurfaceVariant),
                         ),
@@ -261,19 +263,28 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
             if (listed.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                child: Text(
-                  accounts.isEmpty
-                      ? 'You have no accounts yet.'
-                      : noBalance
-                      ? 'No accounts have balance, upload statement to update '
-                            'balance'
-                      : isBudget
-                      ? 'No funds allocated, choose accounts to allocate money '
-                            'to this budget'
-                      : 'All funds allocated',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: cs.onSurfaceVariant),
+                child: Column(
+                  children: [
+                    Text(
+                      accounts.isEmpty
+                          ? 'You have no accounts yet.'
+                          : noBalance
+                          ? 'No accounts have balance, upload statement to '
+                                'update balance'
+                          : isBudget
+                          ? 'No funds allocated, choose accounts to allocate '
+                                'money to this budget'
+                          : 'All funds allocated',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    // For a budget, Choose Account shows it
+                    if (onlyNote) ...[
+                      const SizedBox(height: 14),
+                      const _TabsNote(),
+                    ],
+                  ],
                 ),
               )
             else
@@ -292,39 +303,42 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (isBudget && others.isNotEmpty)
-                    // Stands out when it is the only thing to do here
-                    listed.isEmpty
-                        ? FilledButton(
-                            onPressed: addAccount,
-                            style: FilledButton.styleFrom(
-                              minimumSize: buttonSize,
+            if (onlyNote)
+              const SizedBox(height: 12)
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (isBudget && others.isNotEmpty)
+                      // Stands out when it is the only thing to do here
+                      listed.isEmpty
+                          ? FilledButton(
+                              onPressed: addAccount,
+                              style: FilledButton.styleFrom(
+                                minimumSize: buttonSize,
+                              ),
+                              child: const Text('Choose Account'),
+                            )
+                          : OutlinedButton.icon(
+                              onPressed: addAccount,
+                              icon: const Icon(Icons.add, size: 18),
+                              label: const Text('Add another account'),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: buttonSize,
+                              ),
                             ),
-                            child: const Text('Choose Account'),
-                          )
-                        : OutlinedButton.icon(
-                            onPressed: addAccount,
-                            icon: const Icon(Icons.add, size: 18),
-                            label: const Text('Add another account'),
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: buttonSize,
-                            ),
-                          ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      widget.onShowAccounts();
-                    },
-                    child: const Text('Go to Accounts'),
-                  ),
-                ],
+                    TextButton(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        widget.onShowAccounts();
+                      },
+                      child: const Text('Go to Accounts'),
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -332,39 +346,70 @@ class _BudgetAccountsSheetState extends State<_BudgetAccountsSheet> {
   }
 }
 
-/// Where accounts are created and changed. The tag only names the tab, so it is
-/// grey: it can't be tapped.
-class _AccountsTabNote extends StatelessWidget {
-  const _AccountsTabNote();
+/// Where to go when there is no money yet. Stands out a little, but nothing in
+/// it is blue: it can't be tapped.
+class _TabsNote extends StatelessWidget {
+  const _TabsNote();
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final style =
-        theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant);
-    return Text.rich(
-      TextSpan(
-        text: 'Go to ',
-        children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'Accounts',
-                style: style?.copyWith(fontWeight: FontWeight.w600),
-              ),
+    final style = theme.textTheme.bodyMedium
+        ?.copyWith(fontSize: 12, letterSpacing: 0, color: cs.onSurface);
+
+    Widget line(IconData icon, String tab, String toDo) => Row(
+      children: [
+        Icon(icon, size: 15, color: cs.onSurfaceVariant),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              text: 'Go to ',
+              children: [
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: cs.onSurface.withAlpha(22),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      tab,
+                      style: style?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                TextSpan(text: ' to $toDo'),
+              ],
             ),
+            style: style,
           ),
-          const TextSpan(text: ' tab to create or modify accounts'),
+        ),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: cs.primary.withAlpha(20),
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+      ),
+      child: Column(
+        children: [
+          // First, as this is what brings in money
+          line(Icons.receipt_long_outlined, 'Transactions', 'add transactions'),
+          const SizedBox(height: 7),
+          line(
+            Icons.account_balance_outlined,
+            'Accounts',
+            'create or modify accounts',
+          ),
         ],
       ),
-      style: style,
     );
   }
 }

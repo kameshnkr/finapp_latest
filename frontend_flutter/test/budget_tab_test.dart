@@ -204,7 +204,7 @@ void main() {
       expect(find.text('No funds allocated, choose accounts to allocate money to this budget'), findsOneWidget);
       expect(find.text('Adjust'), findsNothing);
       await tap(tester, find.text('Choose Account'));
-      expect(find.textContaining('tab to create or modify accounts'), findsNothing);
+      expect(find.textContaining(' to create or modify accounts'), findsNothing);
       await tap(tester, find.text('HDFC'));
       await move(tester, '300');
       expect(inSheet('HDFC'), findsOneWidget);
@@ -239,7 +239,8 @@ void main() {
       await tap(tester, find.text('Choose Account'));
       expect(find.text('No balance, upload latest statement'), findsOneWidget);
       expect(find.text('No balance, add a manual transaction'), findsOneWidget);
-      expect(find.textContaining('tab to create or modify accounts'), findsOneWidget);
+      expect(find.textContaining(' to create or modify accounts'), findsOneWidget);
+      expect(find.textContaining(' to add transactions'), findsOneWidget);
       await tap(tester, find.text('HDFC'));
       expect(find.byType(MoveFundsScreen), findsNothing);
     });
@@ -252,8 +253,10 @@ void main() {
         await _open(tester, size: const Size(400, 800), balance: balance, amounts: {'HDFC': amount});
         await tap(tester, find.text('Unallocated'));
         expect(inSheet(text), findsOneWidget);
-        expect(inSheet('Funds not allocated to any budget'), findsOneWidget);
+        expect(inSheet('Not allocated funds'), findsOneWidget);
+        expect(find.textContaining(' to add transactions'), text == noBalance ? findsOneWidget : findsNothing);
         expect(find.text('Choose Account'), findsNothing);
+        expect(find.text('Go to Accounts'), text == noBalance ? findsNothing : findsOneWidget);
       });
     }
 
@@ -271,6 +274,7 @@ void main() {
       expect(inSheet('₹600'), findsNWidgets(2));
       expect(inSheet('Axis'), findsNothing); // all of it is in the budget
       expect(find.textContaining('Add another'), findsNothing);
+      expect(inSheet('Go to Accounts'), findsOneWidget);
       await tap(tester, find.text('Adjust'));
       expect(find.descendant(of: find.byKey(const ValueKey('from')), matching: find.text('Unallocated')),
           findsOneWidget);
