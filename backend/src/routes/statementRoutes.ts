@@ -55,6 +55,13 @@ statementRouter.post(
 );
 
 statementRouter.get(
+  "/latest",
+  asyncHandler((req, res) =>
+    statementController.getLatest(req as AuthedRequest, res)
+  )
+);
+
+statementRouter.get(
   "/status",
   asyncHandler((req, res) =>
     statementController.getStatus(req as AuthedRequest, res)

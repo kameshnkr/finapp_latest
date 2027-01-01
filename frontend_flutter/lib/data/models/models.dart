@@ -569,6 +569,9 @@ class BankingReallocationDataDto {
   }
 }
 
+/// The user's last upload, to find it again.
+typedef LatestUpload = ({String jobId, bool isFinished});
+
 class StatementJobDto {
   StatementJobDto({
     required this.jobId,
@@ -578,6 +581,7 @@ class StatementJobDto {
     this.errorMessage,
     this.confirmationData,
     this.passwordSaved,
+    this.expired = false,
   });
 
   final String jobId;
@@ -588,6 +592,9 @@ class StatementJobDto {
   /// UPLOADING | PROCESSING | VALIDATING | SAVING | COMPLETED | FAILED
   /// | AWAITING_CONFIRMATION | REJECTED
   final String status;
+
+  /// REJECTED because it took too long, not by the user
+  final bool expired;
 
   /// Progress message for in-progress states
   final String? message;
@@ -616,6 +623,7 @@ class StatementJobDto {
       status: j['status'] as String,
       message: j['message'] as String?,
       errorMessage: j['error_message'] as String?,
+      expired: j['expired'] as bool? ?? false,
       result: resultMap != null
           ? StatementJobResultDto.fromJson(resultMap)
           : null,

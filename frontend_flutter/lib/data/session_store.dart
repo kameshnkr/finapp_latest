@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SessionStore {
   static const _kToken = 'session_token';
   static const _kShowWelcome = 'show_welcome';
+  static const _kSeenUpload = 'seen_upload';
 
   Future<String?> loadToken() async {
     final p = await SharedPreferences.getInstance();
@@ -18,6 +19,17 @@ class SessionStore {
     final p = await SharedPreferences.getInstance();
     await p.remove(_kToken);
     await p.remove(_kShowWelcome);
+  }
+
+  /// The last statement upload whose result the user has seen.
+  Future<String?> loadSeenUpload() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString(_kSeenUpload);
+  }
+
+  Future<void> saveSeenUpload(String jobId) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kSeenUpload, jobId);
   }
 
   Future<bool> loadShowWelcome() async {

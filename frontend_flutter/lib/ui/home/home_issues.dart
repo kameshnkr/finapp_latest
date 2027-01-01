@@ -1,4 +1,5 @@
 import '../../data/models/models.dart';
+import '../../state/statement_upload.dart';
 import '../../utils/amount_formatter.dart';
 import 'budget_accounts_sheet.dart';
 
@@ -9,7 +10,10 @@ enum HomeIssueAction {
   adjustFunds('Adjust Funds'),
   fixAllocations('Fix Allocations'),
   addTransaction('Add Transaction'),
-  uploadStatement('Upload Statement');
+  uploadStatement('Upload Statement'),
+  viewUpload('View Progress'),
+  reviewUpload('Review'),
+  viewFailedUpload('View');
 
   const HomeIssueAction(this.label);
   final String label;
@@ -60,6 +64,23 @@ final welcomeIssue = HomeIssue(
   key: 'welcome',
   action: HomeIssueAction.gotIt,
 );
+
+/// About the statement upload, unless there is nothing to say: once it has
+/// added drafts, those have their own message.
+HomeIssue? uploadIssue(UploadPhase phase, String? jobId) {
+  HomeIssue issue(String text, HomeIssueAction action) =>
+      HomeIssue([_plain(text)], key: 'upload:$jobId:${action.name}', action: action);
+  return switch (phase) {
+    UploadPhase.sending || UploadPhase.processing => issue(
+        'Statement upload in progress.', HomeIssueAction.viewUpload),
+    UploadPhase.review => issue(
+        'Statement upload completed. Waiting for review.',
+        HomeIssueAction.reviewUpload),
+    UploadPhase.failed =>
+      issue('Statement upload failed.', HomeIssueAction.viewFailedUpload),
+    UploadPhase.none || UploadPhase.locked || UploadPhase.completed => null,
+  };
+}
 
 /// Pending drafts first, then accounts, then budgets, each with the one
 /// furthest below zero first.

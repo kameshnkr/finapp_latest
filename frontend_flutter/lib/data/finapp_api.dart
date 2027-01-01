@@ -441,6 +441,18 @@ class FinappApi {
     return StatementJobDto.fromUploadJson(j);
   }
 
+  /// null without one in the last 60 minutes, or when it was cancelled.
+  Future<LatestUpload?> fetchLatestUpload() async {
+    final j = await _client.getJson('/api/statements/latest')
+        as Map<String, dynamic>;
+    final upload = j['upload'] as Map<String, dynamic>?;
+    if (upload == null) return null;
+    return (
+      jobId: upload['job_id'] as String,
+      isFinished: const {'COMPLETED', 'FAILED'}.contains(upload['status']),
+    );
+  }
+
   Future<StatementJobDto> getStatementStatus(String jobId) async {
     final j =
         await _client.getJson(

@@ -6,50 +6,45 @@ import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
 import '../../core/date_utils.dart';
-import '../../data/api_client.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/statement_upload.dart';
 import '../../utils/period_labels.dart';
 import 'account_choices.dart';
 import 'pdf_password_sheet.dart';
 import 'transaction_flow_screens.dart';
 
 class StatementUploadPage extends StatefulWidget {
-  const StatementUploadPage({super.key, this.initialAccountId});
+  const StatementUploadPage({
+    super.key,
+    this.initialAccountId,
+    this.open = true,
+  });
 
   /// Already selected when the page opens.
   final String? initialAccountId;
+
+  /// Whether the user is on it. A tab next to the current one can be built
+  /// already without being looked at.
+  final bool open;
 
   @override
   State<StatementUploadPage> createState() => _StatementUploadPageState();
 }
 
-enum _UploadStage { selectAccount, processing, awaitingConfirmation, completed, failed }
-
+/// Shows the [StatementUpload], which goes on when this is left.
 class _StatementUploadPageState extends State<StatementUploadPage>
     with SingleTickerProviderStateMixin {
-  _UploadStage _stage = _UploadStage.selectAccount;
+  late final StatementUpload _upload;
 
   late String? _selectedAccountId = widget.initialAccountId;
-  String? _pickedFileName;
   // null = not set (auto-detect), true/false = user explicitly chose
   bool? _isLatestStatement = true;
 
-  String _jobId = '';
-  String _statusMessage = '';
-  // null = indeterminate, 0.0–1.0 = determinate
-  double? _progress;
-  String _progressLabel = '';
-  StatementJobResultDto? _result;
-  String _errorMessage = '';
-  StatementConfirmationDataDto? _confirmationData;
   bool _createDummy = true;
   // null = not yet chosen, true = create reconciliation, false = skip
   bool? _acctReconcileChoice;
-  bool _isConfirming = false;
-  bool _isRejecting = false;
-
-  Timer? _pollTimer;
+  bool _askingPassword = false;
 
   // Continuous spin animation for the processing indicator
   late final AnimationController _spinController;
@@ -63,23 +58,59 @@ class _StatementUploadPageState extends State<StatementUploadPage>
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat();
+    _upload = context.read<AppController>().upload..addListener(_onUpload);
+    if (widget.open) _upload.watch();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onUpload());
+  }
+
+  @override
+  void didUpdateWidget(StatementUploadPage old) {
+    super.didUpdateWidget(old);
+    if (widget.open == old.open) return;
+    widget.open ? _upload.watch() : _upload.unwatch();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onUpload());
   }
 
   @override
   void dispose() {
+    _upload.removeListener(_onUpload);
+    if (widget.open) _upload.unwatch();
+    // Listeners can't be notified while widgets are disposed
+    Future.microtask(_upload.leave);
     _spinController.dispose();
-    _pollTimer?.cancel();
     super.dispose();
   }
+
+  void _onUpload() {
+    if (!mounted) return;
+    setState(() {
+      if (_upload.phase != UploadPhase.review) {
+        _createDummy = true;
+        _acctReconcileChoice = null;
+      }
+    });
+    if (!widget.open) return;
+    switch (_upload.phase) {
+      case UploadPhase.locked:
+        _askPassword();
+      case UploadPhase.completed || UploadPhase.failed:
+        _upload.markSeen();
+      default:
+    }
+    if (_upload.takePasswordNotSaved()) {
+      _snack("Couldn't save the password. You'll be asked again next time.");
+    }
+  }
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+      );
 
   // ── File pick + upload ───────────────────────────────────────────────────
 
   Future<void> _pickAndUpload() async {
     final accountId = _selectedAccountId;
     if (accountId == null) return;
-
-    // Capture before any async gap
-    final app = context.read<AppController>();
 
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -92,171 +123,33 @@ class _StatementUploadPageState extends State<StatementUploadPage>
     final file = result.files.single;
     final fileBytes = file.bytes;
     if (fileBytes == null || fileBytes.isEmpty) {
-      _showError('Could not read file data. Please try again.');
+      if (mounted) _snack('Could not read file data. Please try again.');
       return;
     }
 
-    setState(() {
-      _stage = _UploadStage.processing;
-      _pickedFileName = file.name;
-      _statusMessage = 'Uploading...';
-    });
-
-    final isLatestStatement = _isLatestStatement;
-    Future<StatementJobDto> upload({String? password, bool remember = true}) =>
-        app.api.uploadStatement(
-          accountId: accountId,
-          fileBytes: fileBytes,
-          fileName: file.name,
-          isLatestStatement: isLatestStatement,
-          pdfPassword: password,
-          rememberPassword: remember,
-        );
-
-    try {
-      _onUploaded(await upload());
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      switch (e.code) {
-        case 'PDF_PASSWORD_REQUIRED':
-          await _unlockAndUpload(
-              file.name, 'This PDF is password-protected', upload);
-        case 'PDF_SAVED_PASSWORD_INCORRECT':
-          await _unlockAndUpload(
-              file.name, "Your saved password didn't work", upload);
-        default:
-          _showError(e.toString());
-      }
-    } catch (e) {
-      _showError(e.toString());
-    }
+    await _upload.start(
+      accountId: accountId,
+      bytes: fileBytes,
+      fileName: file.name,
+      isLatestStatement: _isLatestStatement,
+    );
   }
 
-  void _onUploaded(StatementJobDto job) {
-    if (!mounted) return;
-    setState(() {
-      _stage = _UploadStage.processing;
-      _jobId = job.jobId;
-    });
-    _startPolling();
-    if (job.passwordSaved == false) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              "Couldn't save the password. You'll be asked again next time."),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  /// Keeps the picked file in memory and resends it with the typed password.
-  Future<void> _unlockAndUpload(
-    String fileName,
-    String title,
-    Future<StatementJobDto> Function({String? password, bool remember}) upload,
-  ) async {
-    setState(() => _stage = _UploadStage.selectAccount);
-
-    StatementJobDto? job;
-    Object? failure;
+  /// The picked file is kept in memory, and sent again with the password.
+  Future<void> _askPassword() async {
+    if (_askingPassword) return;
+    _askingPassword = true;
     await showPdfPasswordSheet(
       context,
-      fileName: fileName,
-      title: title,
-      onUnlock: (password, remember) async {
-        try {
-          job = await upload(password: password, remember: remember);
-        } on ApiException catch (e) {
-          if (e.code == 'PDF_PASSWORD_INCORRECT') {
-            return 'Incorrect password. Please try again.';
-          }
-          failure = e;
-        } catch (e) {
-          failure = e;
-        }
-        return null;
-      },
+      fileName: _upload.fileName ?? '',
+      title: _upload.savedPasswordFailed
+          ? "Your saved password didn't work"
+          : 'This PDF is password-protected',
+      onUnlock: _upload.unlock,
     );
-
-    if (!mounted) return;
-    if (job != null) {
-      _onUploaded(job!);
-    } else if (failure != null) {
-      _showError(failure.toString());
-    }
-    // Otherwise cancelled: stay on account selection.
-  }
-
-  void _startPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      _pollStatus();
-    });
-  }
-
-  Future<void> _pollStatus() async {
-    if (_jobId.isEmpty) return;
-    try {
-      final app = context.read<AppController>();
-      final job = await app.api.getStatementStatus(_jobId);
-
-      if (!mounted) return;
-
-      if (job.status == 'COMPLETED') {
-        _pollTimer?.cancel();
-        await app.refreshAll(); // the accounts too, for their last statement date
-        setState(() {
-          _stage = _UploadStage.completed;
-          _result = job.result;
-        });
-      } else if (job.status == 'FAILED') {
-        _pollTimer?.cancel();
-        setState(() {
-          _stage = _UploadStage.failed;
-          _errorMessage = job.errorMessage ?? 'Processing failed';
-        });
-      } else if (job.status == 'REJECTED') {
-        _pollTimer?.cancel();
-        setState(() {
-          _stage = _UploadStage.failed;
-          _errorMessage = 'This upload was cancelled.';
-        });
-      } else if (job.status == 'AWAITING_CONFIRMATION') {
-        _pollTimer?.cancel();
-        setState(() {
-          _stage = _UploadStage.awaitingConfirmation;
-          _confirmationData = job.confirmationData;
-          _createDummy = true;
-          _acctReconcileChoice = null;
-        });
-      } else {
-        final msg = job.message ?? _labelFor(job.status);
-        final parsed = _parseProgress(msg, job.status);
-        setState(() {
-          _statusMessage = msg;
-          _progress = parsed.$1;
-          _progressLabel = parsed.$2;
-        });
-      }
-    } catch (_) {
-      // Polling errors are transient — keep retrying
-    }
-  }
-
-  String _labelFor(String status) {
-    switch (status) {
-      case 'UPLOADING':
-        return 'Uploading...';
-      case 'PROCESSING':
-        return 'Extracting transactions...';
-      case 'VALIDATING':
-        return 'Validating data...';
-      case 'SAVING':
-        return 'Saving drafts...';
-      default:
-        return status;
-    }
+    _askingPassword = false;
+    // Closed without one: stay on account selection
+    if (_upload.phase == UploadPhase.locked) _upload.clear();
   }
 
   /// Returns (progress 0–1 or null, label string) from a backend status message.
@@ -295,84 +188,27 @@ class _StatementUploadPageState extends State<StatementUploadPage>
     return (null, '');
   }
 
-  void _showError(String msg) {
-    setState(() {
-      _stage = _UploadStage.failed;
-      _errorMessage = msg;
-    });
-  }
-
   void _resetToStart() {
-    _pollTimer?.cancel();
-    setState(() {
-      _stage = _UploadStage.selectAccount;
-      _pickedFileName = null;
-      _isLatestStatement = true;
-      _jobId = '';
-      _statusMessage = '';
-      _progress = null;
-      _progressLabel = '';
-      _result = null;
-      _errorMessage = '';
-      _confirmationData = null;
-      _createDummy = true;
-      _acctReconcileChoice = null;
-      _isConfirming = false;
-      _isRejecting = false;
-    });
+    _isLatestStatement = true;
+    _upload.clear();
   }
 
   Future<void> _onConfirm() async {
-    if (_isConfirming || _isRejecting) return;
-    setState(() => _isConfirming = true);
-    try {
-      final app = context.read<AppController>();
-      await app.api.confirmStatement(
-        jobId: _jobId,
-        createDummy: _createDummy,
-        createAccountBalanceDummy: _acctReconcileChoice == true,
-      );
-      if (!mounted) return;
-      await app.refreshAll();
-      final job = await app.api.getStatementStatus(_jobId);
-      if (!mounted) return;
-      setState(() {
-        _stage = _UploadStage.completed;
-        _result = job.result;
-        _isConfirming = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isConfirming = false;
-        _errorMessage = e.toString();
-        _stage = _UploadStage.failed;
-      });
-    }
+    final problem = await _upload.confirm(
+      createDummy: _createDummy,
+      createAccountBalanceDummy: _acctReconcileChoice == true,
+    );
+    if (problem != null && mounted) _snack(problem);
   }
 
-  Future<void> _onReject() async {
-    if (_isRejecting || _isConfirming) return;
-    setState(() => _isRejecting = true);
-    try {
-      final app = context.read<AppController>();
-      await app.api.rejectStatement(_jobId);
-      if (!mounted) return;
-      _resetToStart();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Import cancelled. No transactions were added.'),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isRejecting = false;
-        _errorMessage = e.toString();
-        _stage = _UploadStage.failed;
-      });
+  /// Also for "Discard All".
+  Future<void> _onCancel() async {
+    final problem = await _upload.cancel();
+    if (!mounted) return;
+    if (problem != null) {
+      _snack(problem);
+    } else if (_upload.phase == UploadPhase.none) {
+      _snack('Upload cancelled. No transactions were added.');
     }
   }
 
@@ -380,18 +216,13 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
   @override
   Widget build(BuildContext context) {
-    switch (_stage) {
-      case _UploadStage.selectAccount:
-        return _buildSelectAccount();
-      case _UploadStage.processing:
-        return _buildProcessing();
-      case _UploadStage.awaitingConfirmation:
-        return _buildAwaitingConfirmation();
-      case _UploadStage.completed:
-        return _buildCompleted();
-      case _UploadStage.failed:
-        return _buildFailed();
-    }
+    return switch (_upload.phase) {
+      UploadPhase.none || UploadPhase.locked => _buildSelectAccount(),
+      UploadPhase.sending || UploadPhase.processing => _buildProcessing(),
+      UploadPhase.review => _buildAwaitingConfirmation(),
+      UploadPhase.completed => _buildCompleted(),
+      UploadPhase.failed => _buildFailed(),
+    };
   }
 
   // ── Stage: select account ────────────────────────────────────────────────
@@ -491,9 +322,10 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
   Widget _buildProcessing() {
     final cs = Theme.of(context).colorScheme;
-    final statusText = _statusMessage.isEmpty
-        ? 'Processing...'
-        : _statusMessage.replaceAll(RegExp(r'\s*\(.*?\)'), '');
+    final message = _upload.message ?? 'Processing...';
+    final statusText = message.replaceAll(RegExp(r'\s*\(.*?\)'), '');
+    final (progress, progressLabel) = _parseProgress(message, _upload.status);
+    final fileName = _upload.fileName;
 
     return Center(
       child: Padding(
@@ -529,14 +361,14 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
             // Progress bar — animates smoothly between values
             TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.0, end: _progress ?? 0.0),
+              tween: Tween(begin: 0.0, end: progress ?? 0.0),
               duration: const Duration(milliseconds: 600),
               curve: Curves.easeInOut,
               builder: (context, value, _) => ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: LinearProgressIndicator(
                   // If no progress data yet, show indeterminate
-                  value: _progress == null ? null : value,
+                  value: progress == null ? null : value,
                   minHeight: 8,
                   backgroundColor: cs.surfaceContainerHighest,
                   color: cs.primary,
@@ -549,10 +381,10 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                if (_pickedFileName != null)
+                if (fileName != null)
                   Flexible(
                     child: Text(
-                      _pickedFileName!,
+                      fileName,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),
@@ -564,10 +396,10 @@ class _StatementUploadPageState extends State<StatementUploadPage>
                   const SizedBox.shrink(),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
-                  child: _progressLabel.isNotEmpty
+                  child: progressLabel.isNotEmpty
                       ? Text(
-                          _progressLabel,
-                          key: ValueKey(_progressLabel),
+                          progressLabel,
+                          key: ValueKey(progressLabel),
                           style: Theme.of(context).textTheme.labelSmall?.copyWith(
                                 color: cs.primary,
                                 fontWeight: FontWeight.w600,
@@ -580,11 +412,27 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
             const SizedBox(height: 24),
             Text(
-              'This may take a moment. Please keep the app open.',
+              'You can leave this screen and return if this takes time.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            // Not while it is sent: there is nothing to cancel yet
+            Visibility(
+              visible: _upload.phase == UploadPhase.processing,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: TextButton(
+                onPressed: _upload.isCancelling ? null : _onCancel,
+                style: TextButton.styleFrom(
+                  foregroundColor: cs.onSurfaceVariant,
+                ),
+                child: Text(
+                    _upload.isCancelling ? 'Cancelling...' : 'Cancel upload'),
+              ),
             ),
           ],
         ),
@@ -595,14 +443,16 @@ class _StatementUploadPageState extends State<StatementUploadPage>
   // ── Stage: awaiting confirmation ─────────────────────────────────────────
 
   Widget _buildAwaitingConfirmation() {
-    final data = _confirmationData;
+    final data = _upload.confirmation;
     if (data == null) return const SizedBox.shrink();
 
     final cs = Theme.of(context).colorScheme;
     final hasInternalDelta = data.delta > 0;
     final hasAcctDelta = (data.acctDelta ?? 0) > 0;
     final acctChoicePending = hasAcctDelta && _acctReconcileChoice == null;
-    final canConfirm = !_isConfirming && !_isRejecting && !acctChoicePending;
+    final isConfirming = _upload.isConfirming;
+    final isRejecting = _upload.isCancelling;
+    final canConfirm = !isConfirming && !isRejecting && !acctChoicePending;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
@@ -654,7 +504,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             _InternalBalanceSection(
               data: data,
               createDummy: _createDummy,
-              isConfirming: _isConfirming || _isRejecting,
+              isConfirming: isConfirming || isRejecting,
               onChanged: (v) => setState(() => _createDummy = v ?? true),
               formatDate: _formatDate,
             ),
@@ -666,7 +516,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             _AccountBalanceSection(
               data: data,
               selectedChoice: _acctReconcileChoice,
-              isConfirming: _isConfirming || _isRejecting,
+              isConfirming: isConfirming || isRejecting,
               onChoiceChanged: (v) => setState(() => _acctReconcileChoice = v),
               formatDate: _formatDate,
             ),
@@ -679,15 +529,15 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: (_isRejecting || _isConfirming) ? null : _onReject,
-                  icon: _isRejecting
+                  onPressed: (isRejecting || isConfirming) ? null : _onCancel,
+                  icon: isRejecting
                       ? const SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.delete_outline_rounded, size: 17),
-                  label: Text(_isRejecting ? 'Discarding...' : 'Discard All'),
+                  label: Text(isRejecting ? 'Discarding...' : 'Discard All'),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 48),
                     foregroundColor: cs.error,
@@ -703,14 +553,14 @@ class _StatementUploadPageState extends State<StatementUploadPage>
               Expanded(
                 child: FilledButton.icon(
                   onPressed: canConfirm ? _onConfirm : null,
-                  icon: _isConfirming
+                  icon: isConfirming
                       ? const SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.check_rounded, size: 17),
-                  label: Text(_isConfirming ? 'Importing...' : 'Confirm Import'),
+                  label: Text(isConfirming ? 'Importing...' : 'Confirm Import'),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 48),
                     shape: RoundedRectangleBorder(
@@ -746,7 +596,8 @@ class _StatementUploadPageState extends State<StatementUploadPage>
 
   Widget _buildCompleted() {
     final cs = Theme.of(context).colorScheme;
-    final result = _result;
+    final result = _upload.result;
+    final fileName = _upload.fileName;
 
     return Center(
       child: Padding(
@@ -795,9 +646,9 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             ],
 
             // File cleanup hint
-            if (_pickedFileName != null) ...[
+            if (fileName != null) ...[
               const SizedBox(height: 16),
-              _FileCleanupHint(fileName: _pickedFileName!),
+              _FileCleanupHint(fileName: fileName),
             ],
 
             const SizedBox(height: 28),
@@ -876,7 +727,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
                 borderRadius: BorderRadius.circular(AppRadii.sm),
               ),
               child: Text(
-                _errorMessage,
+                _upload.error,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: cs.error,
                     ),

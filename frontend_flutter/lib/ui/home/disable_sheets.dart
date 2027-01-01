@@ -530,13 +530,14 @@ class _DisableAccountSheetState extends State<_DisableAccountSheet> {
   }
 
   Future<void> _cancelUpload(String jobId) async {
-    final api = context.read<AppController>().api;
+    final app = context.read<AppController>();
     setState(() => _cancelling = jobId);
     try {
-      await api.rejectStatement(jobId);
+      await app.api.rejectStatement(jobId);
     } catch (e) {
       if (mounted) showTopSnack(context, friendlyApiError(e));
     }
+    await app.upload.check();
     // Also when it failed: it may have finished just now, and left drafts
     await _load();
     if (mounted) setState(() => _cancelling = null);
