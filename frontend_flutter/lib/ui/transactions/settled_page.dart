@@ -363,6 +363,9 @@ class _SettledCardState extends State<_SettledCard> {
     for (final a in widget.accounts) {
       if (a.id == lookupId) return a.name;
     }
+    for (final a in context.read<AppController>().disabledAccounts) {
+      if (a.id == lookupId) return a.name;
+    }
     return lookupId;
   }
 
@@ -370,6 +373,9 @@ class _SettledCardState extends State<_SettledCard> {
     final lookupId = id ?? widget.tx.budgetId;
     if (lookupId == null) return '—';
     for (final b in widget.budgets) {
+      if (b.id == lookupId) return b.name;
+    }
+    for (final b in context.read<AppController>().disabledBudgets) {
       if (b.id == lookupId) return b.name;
     }
     return lookupId;
@@ -386,6 +392,10 @@ class _SettledCardState extends State<_SettledCard> {
         if (c.id == lookupId) return c.name;
       }
     }
+    for (final b in context.read<AppController>().disabledBudgets) {
+      final name = b.categoryNames[lookupId];
+      if (name != null) return name;
+    }
     return lookupId;
   }
 
@@ -394,6 +404,7 @@ class _SettledCardState extends State<_SettledCard> {
     final t = widget.tx;
     final isDebit = t.direction == 'debit';
     final isAdjustment = t.transactionType == 'balance_adjustment';
+    final disabledName = context.read<AppController>().disabledNameFor(t);
     final cs = Theme.of(context).colorScheme;
 
     // Balance-adjustment cards use a neutral muted accent and no edit action.
@@ -461,7 +472,10 @@ class _SettledCardState extends State<_SettledCard> {
                           budgetName: _budgetName(),
                           categoryName: _categoryName(),
                           // Adjustment transactions are read-only system records.
-                          onEdit: isAdjustment ? null : widget.onEdit,
+                          onEdit: isAdjustment || disabledName != null
+                              ? null
+                              : widget.onEdit,
+                          disabledName: disabledName,
                         ),
                 ),
               ],
@@ -488,6 +502,7 @@ class _ReadBody extends StatelessWidget {
     required this.budgetName,
     required this.categoryName,
     this.onEdit,
+    this.disabledName,
   });
 
   final bool expanded;
@@ -497,8 +512,12 @@ class _ReadBody extends StatelessWidget {
   final String accountName;
   final String budgetName;
   final String categoryName;
-  /// Null for balance-adjustment transactions (non-editable).
+  /// Null for balance-adjustment transactions (non-editable), and with a
+  /// [disabledName].
   final VoidCallback? onEdit;
+
+  /// The disabled budget or account it belongs to.
+  final String? disabledName;
 
   String _typeLabel(String? type) {
     switch (type) {
@@ -622,6 +641,17 @@ class _ReadBody extends StatelessWidget {
                 accountName: accountName,
                 budgetName: tx.budgetId == null ? 'Unallocated' : budgetName,
                 categoryName: tx.categoryId == null ? null : categoryName,
+              ),
+            if (expanded && disabledName != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                child: Text(
+                  '$disabledName is disabled. Enable it to edit this.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
               ),
           ],
         ),

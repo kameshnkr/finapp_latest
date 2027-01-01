@@ -167,6 +167,7 @@ class _DraftsPageState extends State<DraftsPage> {
 
   bool _settling = false;
   bool _committing = false;
+  bool _deleting = false;
   _Step _step = _Step.type;
   String? _stype;
   String? _budgetId;
@@ -479,6 +480,38 @@ class _DraftsPageState extends State<DraftsPage> {
     }
   }
 
+  /// Statement drafts can only be deleted by upload, so not with one of them.
+  bool _canDelete(List<TransactionDto> drafts) {
+    final picked = drafts.where((tx) => _selected.contains(tx.id)).toList();
+    return picked.isNotEmpty &&
+        picked.length == _selected.length &&
+        picked.every((tx) => tx.source == 'manual');
+  }
+
+  Future<void> _deleteSelected(AppController app) async {
+    final ids = _selected.toList();
+    _stopSelectingAll();
+    setState(() => _deleting = true);
+    try {
+      await app.api.deleteManualDrafts(ids);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      showTopSnack(context, "Couldn't delete. Please try again.");
+      return;
+    }
+    try {
+      await app.refreshDraftsOnly();
+    } catch (_) {
+      // They are deleted; the list catches up with the next reload.
+    }
+    if (!mounted) return;
+    _deleting = false;
+    _afterSuccess();
+    showTopSnack(
+        context, '${ids.length} ${ids.length == 1 ? 'draft' : 'drafts'} deleted');
+  }
+
   /// Returns the shared direction of the transactions being settled,
   /// or null if mixed / unknown.
   String? _settleDirection(List<TransactionDto> drafts) {
@@ -615,7 +648,9 @@ class _DraftsPageState extends State<DraftsPage> {
                       settleCategoryName: isActive
                           ? _categoryNameForId(_budgetId, _categoryId, app.budgets)
                           : null,
-                      onTap: _selectMode
+                      onTap: _deleting
+                          ? () {}
+                          : _selectMode
                           ? () => _toggleSelection([tx], drafts)
                           : _settling
                               ? () {
@@ -724,6 +759,9 @@ class _DraftsPageState extends State<DraftsPage> {
               _pickedAll = false;
             }),
             onSettleSelected: () => _openSettle(drafts),
+            onDeleteSelected:
+                _canDelete(drafts) ? () => _deleteSelected(app) : null,
+            deleting: _deleting,
           ),
       ],
     );
@@ -826,6 +864,8 @@ class _BottomActionBar extends StatelessWidget {
     required this.onEnableMultiSelect,
     required this.onCancelMultiSelect,
     required this.onSettleSelected,
+    required this.onDeleteSelected,
+    required this.deleting,
   });
 
   final List<TransactionDto> drafts;
@@ -836,6 +876,10 @@ class _BottomActionBar extends StatelessWidget {
   final VoidCallback onEnableMultiSelect;
   final VoidCallback onCancelMultiSelect;
   final VoidCallback onSettleSelected;
+
+  /// null = no Delete button.
+  final VoidCallback? onDeleteSelected;
+  final bool deleting;
 
   @override
   Widget build(BuildContext context) {
@@ -964,19 +1008,46 @@ class _BottomActionBar extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           // ── Settle Selected button ────────────────────────────────────
-          FilledButton.icon(
-            onPressed: selectedCount > 0 ? onSettleSelected : null,
-            icon: const Icon(Icons.check_circle_outline, size: 18),
-            label: Text(selectedCount > 0
-                ? 'Settle Selected ($selectedCount)'
-                : 'Select transactions to settle'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 46),
-              elevation: 4,
-              shadowColor: Colors.black38,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
+          Row(
+            children: [
+              if (onDeleteSelected != null) ...[
+                OutlinedButton.icon(
+                  onPressed: deleting ? null : onDeleteSelected,
+                  icon: deleting
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Delete'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: cs.error,
+                    side: BorderSide(color: cs.error.withAlpha(120)),
+                    minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed:
+                      selectedCount > 0 && !deleting ? onSettleSelected : null,
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                  label: Text(selectedCount > 0
+                      ? 'Settle Selected ($selectedCount)'
+                      : 'Select transactions to settle'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    elevation: 4,
+                    shadowColor: Colors.black38,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

@@ -56,14 +56,23 @@ typedef NameHint = ({String? helper, String? error});
 const NameHint noNameHint = (helper: null, error: null);
 
 /// What to tell below a name field: that it will be saved as [name] if that
-/// differs from what is [typed], or that [name] is [taken] already.
+/// differs from what is [typed], or that [name] is [taken] already, perhaps by
+/// something [disabled].
 NameHint nameHint(
   String typed, {
   required String name,
   required Iterable<String> taken,
+  Iterable<String> disabled = const [],
 }) {
-  if (taken.any((t) => t.toLowerCase() == name.toLowerCase())) {
+  bool isName(String other) => other.toLowerCase() == name.toLowerCase();
+  if (taken.any(isName)) {
     return (helper: null, error: 'You already have $name');
+  }
+  if (disabled.any(isName)) {
+    return (
+      helper: null,
+      error: '$name is disabled. Enable it to use it again.',
+    );
   }
   return (
     helper: name == typed.trim() ? null : 'Will be saved as $name',

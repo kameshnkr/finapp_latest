@@ -2,7 +2,7 @@ import { pool } from "../db/pool.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 
 // account_budget_allocations.amount is NUMERIC(14,2) — same tolerance
 // convention as investmentsReallocationService.ts's UNITS_EPSILON.
@@ -53,10 +53,11 @@ export type ReallocationBudgetEntry = {
  * produces one today), so this is purely a defensive filter, not a feature.
  */
 export async function getReallocationData(userId: bigint): Promise<{ budgets: ReallocationBudgetEntry[] }> {
-  const [budgets, accounts] = await Promise.all([
+  const [allBudgets, accounts] = await Promise.all([
     budgetRepo.listBudgets(pool, userId),
     accountRepo.listAccounts(pool, userId),
   ]);
+  const budgets = allBudgets.filter((b) => !b.disabled_at);
   if (budgets.length === 0) return { budgets: [] };
 
   const accountNameById = new Map(accounts.map((a) => [a.id.toString(), a.name]));
@@ -160,6 +161,9 @@ export async function executeReallocation(
   try {
     await client.query("BEGIN");
 
+    // Held, so none of these can be disabled meanwhile
+    await accountRepo.lockAccounts(client, userId);
+
     // Every referenced Budget must belong to this user.
     const budgetIds = Array.from(
       new Set(parsed.flatMap((m) => [m.fromBudgetId, m.toBudgetId]).map(String))
@@ -167,6 +171,7 @@ export async function executeReallocation(
     for (const id of budgetIds) {
       const b = await budgetRepo.getBudgetForUser(client, userId, id);
       if (!b) throw new HttpError(404, "One or more Budgets not found");
+      assertEnabled(b);
     }
 
     // Every referenced account must belong to this user.
@@ -174,6 +179,7 @@ export async function executeReallocation(
     for (const id of accountIds) {
       const a = await accountRepo.getAccountForUser(client, userId, id);
       if (!a) throw new HttpError(404, "One or more accounts not found");
+      assertEnabled(a);
     }
 
     // ── Mandatory sufficiency guard ── aggregate requested deduction per

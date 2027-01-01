@@ -2,12 +2,13 @@ import fs from "fs";
 import { unlinkSync } from "fs";
 import { PDFDocument } from "pdf-lib";
 import { PDFParse } from "pdf-parse";
+import type { Pool, PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import { env } from "../config/env.js";
 import * as jobRepo from "../repositories/statementJobRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import type { StatementDraftItem } from "../repositories/transactionRepository.js";
-import type { Direction } from "../types/domain.js";
+import type { Direction, JobStatus } from "../types/domain.js";
 import { callLlm, ACTIVE_PROVIDER } from "./llmService.js";
 import type { PdfAccess } from "./statementPdfAccessService.js";
 import { assignFingerprints, saveStatementRows, splitNewAndExisting } from "./statementDedupService.js";
@@ -241,6 +242,8 @@ async function callLlmPage(
   return parseLlmRawOutput(await callLlm(prompt, label), pageNum, jobId);
 }
 
+class UploadCancelled extends Error {}
+
 // ── Main async pipeline ───────────────────────────────────────────────────────
 
 export async function processStatement(
@@ -251,13 +254,13 @@ export async function processStatement(
   isLatestStatement: boolean | null,
   pdfAccess: PdfAccess = { encrypted: false }
 ): Promise<void> {
+  /** Stops here once the user has cancelled it. */
+  const progress = async (status: JobStatus, message: string, db: Pool | PoolClient = pool) => {
+    if (!(await jobRepo.updateJobStatus(db, jobId, status, message))) throw new UploadCancelled();
+  };
+
   try {
-    await jobRepo.updateJobStatus(
-      pool,
-      jobId,
-      "PROCESSING",
-      "Extracting transactions..."
-    );
+    await progress("PROCESSING", "Extracting transactions...");
 
     // ── Steps 1–2: Validate, then extract text from each page ────────────────
     let pageTexts: string[];
@@ -324,8 +327,8 @@ export async function processStatement(
         const batch = llmNeeded.slice(batchStart, batchStart + BATCH_SIZE);
         const batchLast = batch[batch.length - 1];
 
-        await jobRepo.updateJobStatus(
-          pool, jobId, "PROCESSING",
+        await progress(
+          "PROCESSING",
           batch.length === 1
             ? `Extracting transactions... (page ${batch[0]} of ${totalPages})`
             : `Extracting transactions... (pages ${batch[0]}–${batchLast} of ${totalPages})`
@@ -340,7 +343,7 @@ export async function processStatement(
       }
     } else {
       console.log(`[statement][job:${jobId}] All pages parsed by custom parser — LLM not needed`);
-      await jobRepo.updateJobStatus(pool, jobId, "PROCESSING", `Extracting transactions... (page ${totalPages} of ${totalPages})`);
+      await progress("PROCESSING", `Extracting transactions... (page ${totalPages} of ${totalPages})`);
     }
 
     // ── Step 4: Check against the printed balances; re-read bad pages once ────
@@ -351,7 +354,7 @@ export async function processStatement(
         `[statement][job:${jobId}] Checks failed, re-reading pages [${retryPages.join(", ")}]:\n  ` +
           verification.issues.map((i) => i.message).join("\n  ")
       );
-      await jobRepo.updateJobStatus(pool, jobId, "PROCESSING", "Double-checking the balances...");
+      await progress("PROCESSING", "Double-checking the balances...");
 
       const retried = [...pageResults];
       const RETRY_BATCH = 3;
@@ -382,7 +385,7 @@ export async function processStatement(
     const totalExtractedRaw = verification.rows.length;
 
     // ── Step 7: VALIDATING ────────────────────────────────────────────────────
-    await jobRepo.updateJobStatus(pool, jobId, "VALIDATING", "Validating data...");
+    await progress("VALIDATING", "Validating data...");
 
     const normalized = verification.rows
       .map((t) => ({
@@ -583,7 +586,7 @@ export async function processStatement(
       .map((i) => i.message);
 
     if (needsReview || deltaStatus !== "OK" || acctDelta !== null) {
-      await jobRepo.setAwaitingConfirmation(pool, jobId, {
+      const waiting = await jobRepo.setAwaitingConfirmation(pool, jobId, {
         pending_transactions: newItems,
         legacy_upgrades: legacyUpgrades,
         verification_status: verification.status,
@@ -601,6 +604,7 @@ export async function processStatement(
         acct_projected_balance: acctProjectedBalance,
         acct_closing_balance: closingBalance,
       });
+      if (!waiting) throw new UploadCancelled();
       console.log(
         `[statement][job:${jobId}] ⏸  AWAITING_CONFIRMATION — ` +
           `delta=${delta} (allowed=${allowedDelta}), status=${deltaStatus}, ` +
@@ -609,9 +613,7 @@ export async function processStatement(
       return;
     }
 
-    // ── Step 9: SAVING — insert drafts ────────────────────────────────────────
-    await jobRepo.updateJobStatus(pool, jobId, "SAVING", "Saving drafts...");
-
+    // ── Step 9: SAVING — insert drafts, then COMPLETED ────────────────────────
     // Sample log — one inserted and one skipped for quick visual verification
     const sampleInserted = newItems[0];
     const sampleSkipped = skippedItems[0];
@@ -630,7 +632,15 @@ export async function processStatement(
     let totalInserted: number;
     try {
       await client.query("BEGIN");
+      // Together with the drafts: it is either cancelled, or they are all saved
+      await progress("SAVING", "Saving drafts...", client);
       totalInserted = await saveStatementRows(client, userId, accountId, newItems, legacyUpgrades);
+      await jobRepo.completeJob(client, jobId, {
+        total_extracted: totalExtracted,
+        total_inserted: totalInserted,
+        duplicates_skipped: duplicatesSkipped,
+        validation_status: "SUCCESS",
+      });
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -639,18 +649,14 @@ export async function processStatement(
       client.release();
     }
 
-    // ── Step 10: COMPLETED ────────────────────────────────────────────────────
-    await jobRepo.completeJob(pool, jobId, {
-      total_extracted: totalExtracted,
-      total_inserted: totalInserted,
-      duplicates_skipped: duplicatesSkipped,
-      validation_status: "SUCCESS",
-    });
-
     console.log(
       `[statement][job:${jobId}] ✅ Done — extracted=${totalExtracted} (raw=${totalExtractedRaw}), inserted=${totalInserted}, skipped=${duplicatesSkipped}, upgraded=${legacyUpgrades.length}`
     );
   } catch (err) {
+    if (err instanceof UploadCancelled) {
+      console.log(`[statement][job:${jobId}] 🚫 Cancelled by the user`);
+      return;
+    }
     const message = err instanceof Error ? err.message : "Unknown processing error";
     console.error(`[statement][job:${jobId}] ❌ Failed: ${message}`);
     await jobRepo.failJob(pool, jobId, message);

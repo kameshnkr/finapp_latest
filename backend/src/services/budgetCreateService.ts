@@ -5,7 +5,7 @@ import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import { ensurePeriods } from "./budgetPeriodService.js";
 import { startOfDayIso } from "../utils/calendarDate.js";
-import { HttpError } from "../utils/errors.js";
+import { assertNameFree } from "../utils/errors.js";
 import { formatBudgetName } from "../utils/names.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
@@ -19,9 +19,7 @@ export async function createBudget(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    if (await budgetRepo.budgetNameExists(client, userId, name)) {
-      throw new HttpError(409, `You already have ${name}`);
-    }
+    assertNameFree(await budgetRepo.findBudgetByName(client, userId, name));
     const b = await budgetRepo.insertBudget(
       client,
       userId,

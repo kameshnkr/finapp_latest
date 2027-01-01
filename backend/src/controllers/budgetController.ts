@@ -2,6 +2,7 @@ import type { Response } from "express";
 import { z } from "zod";
 import type { AuthedRequest } from "../middleware/authMiddleware.js";
 import * as budgetService from "../services/budgetService.js";
+import * as disableService from "../services/disableService.js";
 import * as budgetCreateService from "../services/budgetCreateService.js";
 import * as budgetPeriodService from "../services/budgetPeriodService.js";
 
@@ -61,6 +62,18 @@ const resetSchema = z.object({
   startDate: z.string().date().optional(),
 });
 
+const disableSchema = z.object({
+  /** One for every account the budget has money in, positive or negative. */
+  moves: z.array(
+    z.object({
+      accountId: z.string().transform((s) => BigInt(s)),
+      amount: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
+      /** null = unallocated */
+      budgetId: z.string().transform((s) => BigInt(s)).nullable(),
+    })
+  ),
+});
+
 const reallocateSchema = z.object({
   fromBudgetId: z.string().transform((s) => BigInt(s)),
   toBudgetId: z.string().transform((s) => BigInt(s)),
@@ -72,8 +85,22 @@ const reallocateSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export async function list(req: AuthedRequest, res: Response): Promise<void> {
-  const data = await budgetService.listBudgetsWithCategories(req.userId);
-  res.json({ budgets: data });
+  const [budgets, disabledBudgets] = await Promise.all([
+    budgetService.listBudgetsWithCategories(req.userId),
+    disableService.listDisabledBudgets(req.userId),
+  ]);
+  res.json({ budgets, disabledBudgets });
+}
+
+export async function disable(req: AuthedRequest, res: Response): Promise<void> {
+  const body = disableSchema.parse(req.body);
+  await disableService.disableBudget(req.userId, BigInt(req.params.id), body.moves);
+  res.json({ ok: true });
+}
+
+export async function enable(req: AuthedRequest, res: Response): Promise<void> {
+  await disableService.enableBudget(req.userId, BigInt(req.params.id));
+  res.json({ ok: true });
 }
 
 export async function updateMeta(req: AuthedRequest, res: Response): Promise<void> {

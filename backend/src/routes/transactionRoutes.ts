@@ -35,6 +35,13 @@ transactionRouter.delete(
   )
 );
 
+transactionRouter.post(
+  "/drafts/delete",
+  asyncHandler((req, res) =>
+    transactionController.deleteManualDrafts(req as AuthedRequest, res)
+  )
+);
+
 transactionRouter.get(
   "/settled",
   asyncHandler((req, res) =>

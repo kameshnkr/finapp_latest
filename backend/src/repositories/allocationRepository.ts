@@ -176,6 +176,15 @@ export async function listAllocationsForBudgetsBatch(
   return map;
 }
 
+/** Brings every budget in an account to 0, so all of it is unallocated. */
+export async function clearAllocations(db: Db, accountId: bigint): Promise<void> {
+  await db.query(
+    `UPDATE account_budget_allocations SET amount = 0, version = version + 1
+     WHERE account_id = $1 AND amount <> 0`,
+    [accountId]
+  );
+}
+
 /**
  * Current allocated amount for a single (account, budget) pair — the exact
  * check needed before allowing funds to be moved OUT of that pair. Returns

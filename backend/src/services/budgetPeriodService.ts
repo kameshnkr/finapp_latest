@@ -13,7 +13,7 @@ import {
   todayForUser,
   type CalendarDate,
 } from "../utils/calendarDate.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 
 /**
@@ -31,6 +31,7 @@ function scheduleOf(b: SchedulePart): ResetSchedule | null {
   return b.reset_type === "scheduled" ? b.reset_schedule : null;
 }
 
+/** For a change, so a disabled budget is refused. */
 export async function lockBudget(
   client: PoolClient,
   userId: bigint,
@@ -38,6 +39,7 @@ export async function lockBudget(
 ): Promise<BudgetRow> {
   const budget = await budgetRepo.lockBudgetForUser(client, userId, budgetId);
   if (!budget) throw new HttpError(404, "Budget not found");
+  assertEnabled(budget);
   return budget;
 }
 
@@ -94,14 +96,19 @@ export async function loadActivePeriods(
   today: CalendarDate = todayForUser()
 ): Promise<Map<string, BudgetPeriodRow>> {
   const active = await periodRepo.getActivePeriods(pool, budgets.map((b) => b.id));
-  const outdated = budgets.filter((b) => needsUpdate(b, active.get(b.id.toString()), today));
+  // A disabled one catches up when it is enabled again
+  const outdated = budgets.filter(
+    (b) => !b.disabled_at && needsUpdate(b, active.get(b.id.toString()), today)
+  );
 
   await Promise.all(
     outdated.map(async (b) => {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        const locked = await lockBudget(client, userId, b.id);
+        // Also if it was disabled just now: this is only for reading
+        const locked = await budgetRepo.lockBudgetForUser(client, userId, b.id);
+        if (!locked) throw new HttpError(404, "Budget not found");
         active.set(b.id.toString(), await ensurePeriods(client, locked, today));
         await client.query("COMMIT");
       } catch (e) {

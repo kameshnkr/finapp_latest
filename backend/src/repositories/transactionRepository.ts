@@ -203,6 +203,20 @@ export async function deleteDraftUpload(db: Db, userId: bigint, txId: bigint): P
   return r.rowCount ?? 0;
 }
 
+/** Only those that can be seen: a draft without a date isn't listed anywhere. */
+export async function countDraftsInAccount(db: Db, accountId: bigint): Promise<number> {
+  const r = await db.query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM transactions
+     WHERE account_id = $1 AND status = 'draft' AND transaction_date IS NOT NULL`,
+    [accountId]
+  );
+  return r.rows[0]!.count;
+}
+
+export async function deleteTransactions(db: Db, ids: bigint[]): Promise<void> {
+  await db.query(`DELETE FROM transactions WHERE id = ANY($1::bigint[])`, [ids]);
+}
+
 export async function listTransactions(
   pool: Db,
   userId: bigint,

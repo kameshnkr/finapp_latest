@@ -48,6 +48,61 @@ class AccountDto {
   }
 }
 
+/// An account that isn't used any more: hidden, but its transactions stay.
+class DisabledAccountDto {
+  DisabledAccountDto({
+    required this.id,
+    required this.name,
+    required this.totalBalance,
+    required this.disabledAt,
+  });
+
+  final String id;
+  final String name;
+  final String totalBalance;
+  final String disabledAt;
+
+  factory DisabledAccountDto.fromJson(Map<String, dynamic> j) =>
+      DisabledAccountDto(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        totalBalance: j['totalBalance'] as String,
+        disabledAt: j['disabledAt'] as String,
+      );
+}
+
+/// The same for a budget, with all its categories by id.
+class DisabledBudgetDto {
+  DisabledBudgetDto({
+    required this.id,
+    required this.name,
+    required this.disabledAt,
+    this.categoryNames = const {},
+  });
+
+  final String id;
+  final String name;
+  final String disabledAt;
+  final Map<String, String> categoryNames;
+
+  factory DisabledBudgetDto.fromJson(Map<String, dynamic> j) =>
+      DisabledBudgetDto(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        disabledAt: j['disabledAt'] as String,
+        categoryNames: {
+          for (final c in j['categories'] as List<dynamic>? ?? [])
+            c['id'] as String: c['name'] as String,
+        },
+      );
+}
+
+/// A statement that is still being read, or waits for the user's review.
+typedef UnfinishedUpload = ({String jobId, bool needsReview, String uploadedAt});
+
+/// What has to be dealt with before an account can be disabled.
+typedef AccountBlockers = ({int draftCount, List<UnfinishedUpload> uploads});
+
 class AllocationDto {
   AllocationDto({
     required this.budgetId,

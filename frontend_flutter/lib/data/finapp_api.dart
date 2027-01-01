@@ -20,20 +20,83 @@ class FinappApi {
     await _client.postEmpty('/api/auth/logout');
   }
 
-  Future<List<AccountDto>> fetchAccounts() async {
+  Future<({List<AccountDto> inUse, List<DisabledAccountDto> disabled})>
+      fetchAccounts() async {
     final j = await _client.getJson('/api/accounts/') as Map<String, dynamic>;
-    final list = j['accounts'] as List<dynamic>? ?? [];
-    return list
-        .map((e) => AccountDto.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (
+      inUse: [
+        for (final e in j['accounts'] as List<dynamic>? ?? [])
+          AccountDto.fromJson(e as Map<String, dynamic>),
+      ],
+      disabled: [
+        for (final e in j['disabledAccounts'] as List<dynamic>? ?? [])
+          DisabledAccountDto.fromJson(e as Map<String, dynamic>),
+      ],
+    );
   }
 
-  Future<List<BudgetDto>> fetchBudgets() async {
+  Future<({List<BudgetDto> inUse, List<DisabledBudgetDto> disabled})>
+      fetchBudgets() async {
     final j = await _client.getJson('/api/budgets/') as Map<String, dynamic>;
-    final list = j['budgets'] as List<dynamic>? ?? [];
-    return list
-        .map((e) => BudgetDto.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (
+      inUse: [
+        for (final e in j['budgets'] as List<dynamic>? ?? [])
+          BudgetDto.fromJson(e as Map<String, dynamic>),
+      ],
+      disabled: [
+        for (final e in j['disabledBudgets'] as List<dynamic>? ?? [])
+          DisabledBudgetDto.fromJson(e as Map<String, dynamic>),
+      ],
+    );
+  }
+
+  /// [moves] has one for every account the budget has money in: the amount there,
+  /// as the user saw it, and the budget that takes or covers it. null = unallocated.
+  Future<void> disableBudget(
+    String id, {
+    required List<({String accountId, String amount, String? budgetId})> moves,
+  }) async {
+    await _client.postJson('/api/budgets/$id/disable', body: {
+      'moves': [
+        for (final m in moves)
+          {
+            'accountId': m.accountId,
+            'amount': m.amount,
+            'budgetId': m.budgetId,
+          },
+      ],
+    });
+  }
+
+  Future<void> enableBudget(String id) async {
+    await _client.postEmpty('/api/budgets/$id/enable');
+  }
+
+  Future<AccountBlockers> fetchAccountBlockers(String id) async {
+    final j =
+        await _client.getJson('/api/accounts/$id/blockers')
+            as Map<String, dynamic>;
+    return (
+      draftCount: j['draftCount'] as int,
+      uploads: [
+        for (final e in j['uploads'] as List<dynamic>)
+          (
+            jobId: e['jobId'] as String,
+            needsReview: e['needsReview'] as bool,
+            uploadedAt: e['uploadedAt'] as String,
+          ),
+      ],
+    );
+  }
+
+  /// All its budget money becomes unallocated.
+  Future<void> disableAccount(String id, {required int version}) async {
+    await _client
+        .postJson('/api/accounts/$id/disable', body: {'version': version});
+  }
+
+  Future<void> enableAccount(String id) async {
+    await _client.postEmpty('/api/accounts/$id/enable');
   }
 
   Future<TransactionPageDto> fetchDrafts({
@@ -79,6 +142,11 @@ class FinappApi {
         await _client.deletePath('/api/transactions/drafts/uploads/$uploadId')
             as Map<String, dynamic>;
     return j['deleted'] as int;
+  }
+
+  Future<void> deleteManualDrafts(List<String> transactionIds) async {
+    await _client.postJson('/api/transactions/drafts/delete',
+        body: {'transactionIds': transactionIds});
   }
 
   /// [budgetId] can be [TransactionFilter.unallocated]. [categoryIds] matches any of them.

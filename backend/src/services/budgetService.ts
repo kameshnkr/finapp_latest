@@ -1,4 +1,5 @@
 import { pool } from "../db/pool.js";
+import * as accountRepo from "../repositories/accountRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
@@ -11,16 +12,17 @@ import {
   lockBudget,
 } from "./budgetPeriodService.js";
 import { startOfDayIso, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, assertNameFree, HttpError } from "../utils/errors.js";
 import { formatBudgetName } from "../utils/names.js";
 import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
+/** The budgets in use. See disableService.listDisabledBudgets for the others. */
 export async function listBudgetsWithCategories(
   userId: bigint,
   today: CalendarDate = todayForUser()
 ) {
-  const budgets = await budgetRepo.listBudgets(pool, userId);
+  const budgets = (await budgetRepo.listBudgets(pool, userId)).filter((b) => !b.disabled_at);
   if (budgets.length === 0) return [];
 
   // Starts any scheduled period that has come due before reading
@@ -114,9 +116,7 @@ export async function updateBudgetMeta(
     // Only a new name is formatted: older ones stay until they are changed
     const renamed = body.name !== budget.name;
     const name = renamed ? formatBudgetName(body.name) : budget.name;
-    if (renamed && (await budgetRepo.budgetNameExists(client, userId, name, budgetId))) {
-      throw new HttpError(409, `You already have ${name}`);
-    }
+    if (renamed) assertNameFree(await budgetRepo.findBudgetByName(client, userId, name, budgetId));
     await applyScheduleChange(client, budget, body, today);
     const row = await budgetRepo.updateBudgetMeta(
       client,
@@ -231,9 +231,13 @@ export async function reallocateBetweenBudgets(
   try {
     await client.query("BEGIN");
 
+    // Held, so neither budget can be disabled meanwhile
+    await accountRepo.lockAccounts(client, userId);
     const fromB = await budgetRepo.getBudgetForUser(client, userId, fromBudgetId);
     const toB = await budgetRepo.getBudgetForUser(client, userId, toBudgetId);
     if (!fromB || !toB) throw new HttpError(404, "Budget not found");
+    assertEnabled(fromB);
+    assertEnabled(toB);
 
     // Fetch all account allocations for the source budget
     const fromAllocs = await allocationRepo.listAllocationsForBudget(client, fromBudgetId);

@@ -59,11 +59,13 @@ class _CreateSheetState extends State<_CreateSheet> {
             _name.text,
             name: formatBudgetName(_name.text),
             taken: app.budgets.map((b) => b.name),
+            disabled: app.disabledBudgets.map((b) => b.name),
           )
         : nameHint(
             _name.text,
             name: formatAccountName(_name.text, accountType: _accountType),
             taken: app.accounts.map((a) => a.name),
+            disabled: app.disabledAccounts.map((a) => a.name),
           );
   }
 

@@ -38,6 +38,24 @@ Future<void> applyFilterSelection(
   }
 }
 
+/// Drafts normally opens on the last 12 months. Returns wider dates when some
+/// draft falls outside them, so every counted draft can be found in the list.
+FilterSelection? filtersToShowAllDrafts(DraftSummaryDto? summary) {
+  final oldest = DateTime.tryParse(summary?.oldestDate ?? '');
+  final latest = DateTime.tryParse(summary?.latestDate ?? '');
+  if (oldest == null || latest == null) return null;
+  final today = DateUtils.dateOnly(DateTime.now());
+  final defaultStart = DateTime(today.year, today.month, today.day - 365);
+  if (!oldest.isBefore(defaultStart) && !latest.isAfter(today)) return null;
+  return (
+    range: DateTimeRange(
+      start: oldest.isBefore(defaultStart) ? oldest : defaultStart,
+      end: latest.isAfter(today) ? latest : today,
+    ),
+    filter: const TransactionFilter(),
+  );
+}
+
 /// Filter button at the top right of a transaction list, showing the active
 /// filters, with a clear button next to it. Tapping opens the [TransactionFilterSheet].
 class FilterRow extends StatelessWidget {
@@ -71,6 +89,7 @@ class FilterRow extends StatelessWidget {
     addNames([
       for (final a in app.accounts)
         if (filter.accountIds.contains(a.id)) a.name,
+      for (final a in _disabledAccounts) a.name,
     ], 'accounts');
     if (showBudgets && filter.budgetId == TransactionFilter.unallocated) {
       parts.add('Unallocated');
@@ -84,12 +103,27 @@ class FilterRow extends StatelessWidget {
             if (filter.categoryIds.contains(c.id)) c.name,
         ], 'categories');
       }
+      for (final b in _disabledBudgets) {
+        parts.add(b.name);
+      }
     }
     if (!app.isDefaultRange) {
       parts.add(_rangeLabel(app.rangeFrom.toLocal(), app.rangeTo.toLocal()));
     }
     return parts.join(' · ');
   }
+
+  /// Only the disabled ones in use, from "View Transactions" on the home screen:
+  /// the others would only be in the way.
+  List<({String id, String name})> get _disabledAccounts => [
+    for (final a in app.disabledAccounts)
+      if (app.filter.accountIds.contains(a.id)) (id: a.id, name: a.name),
+  ];
+
+  List<({String id, String name})> get _disabledBudgets => [
+    for (final b in app.disabledBudgets)
+      if (app.filter.budgetId == b.id) (id: b.id, name: b.name),
+  ];
 
   Future<void> _apply(BuildContext context, FilterSelection filters) async {
     final loaded = applyFilterSelection(context, app, filters);
@@ -108,6 +142,8 @@ class FilterRow extends StatelessWidget {
       builder: (_) => TransactionFilterSheet(
         accounts: app.accounts,
         budgets: showBudgets ? app.budgets : null,
+        disabledAccounts: _disabledAccounts,
+        disabledBudgets: _disabledBudgets,
         initial: (
           range: app.isDefaultRange
               ? null
@@ -232,6 +268,8 @@ class TransactionFilterSheet extends StatefulWidget {
     required this.initial,
     required this.accounts,
     this.budgets,
+    this.disabledAccounts = const [],
+    this.disabledBudgets = const [],
   });
 
   final FilterSelection initial;
@@ -240,6 +278,10 @@ class TransactionFilterSheet extends StatefulWidget {
 
   /// null = no budget and category filters.
   final List<BudgetDto>? budgets;
+
+  /// The ones in [initial].
+  final List<({String id, String name})> disabledAccounts;
+  final List<({String id, String name})> disabledBudgets;
 
   @override
   State<TransactionFilterSheet> createState() => _TransactionFilterSheetState();
@@ -377,6 +419,12 @@ class _TransactionFilterSheetState extends State<TransactionFilterSheet> {
                 _accountIds.contains(a.id),
                 () => _toggle(_accountIds, a.id),
               ),
+            for (final a in widget.disabledAccounts)
+              _chip(
+                '${a.name} (disabled)',
+                _accountIds.contains(a.id),
+                () => _toggle(_accountIds, a.id),
+              ),
           ],
         ),
         const SizedBox(height: 20),
@@ -402,6 +450,9 @@ class _TransactionFilterSheetState extends State<TransactionFilterSheet> {
           ),
           for (final b in budgets)
             _chip(b.name, _budgetId == b.id, () => _pickBudget(b.id)),
+          for (final b in widget.disabledBudgets)
+            _chip('${b.name} (disabled)', _budgetId == b.id,
+                () => _pickBudget(b.id)),
         ],
       ),
       const SizedBox(height: 20),

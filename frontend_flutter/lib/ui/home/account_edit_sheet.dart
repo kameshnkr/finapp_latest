@@ -9,6 +9,7 @@ import '../../utils/amount_formatter.dart';
 import '../../utils/names.dart';
 import '../widgets/account_type_picker.dart';
 import 'account_type_dialog.dart';
+import 'disable_sheets.dart';
 import 'move_funds_screen.dart';
 
 class AccountEditSheet extends StatefulWidget {
@@ -97,7 +98,8 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final accounts = context.watch<AppController>().accounts;
+    final app = context.watch<AppController>();
+    final accounts = app.accounts;
     final account = _findAccount(accounts);
 
     if (account == null) {
@@ -119,6 +121,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
               for (final a in accounts)
                 if (a.id != account.id) a.name,
             ],
+            disabled: app.disabledAccounts.map((a) => a.name),
           );
 
     final balance = double.tryParse(account.totalBalance) ?? 0;
@@ -414,6 +417,19 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                 ),     // Stack
               ),       // Container
             ),         // Expanded
+
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: DisableButton(
+                  what: 'account',
+                  onlyOne: accounts.length <= 1,
+                  onPressed:
+                      _saving ? null : () => Navigator.of(context).pop(true),
+                ),
+              ),
+            ),
           ],
         );
       },
@@ -441,10 +457,13 @@ class _SectionLabel extends StatelessWidget {
 
 // ── Helper used by accounts_tab to open the edit sheet ────────────────────────
 
-void showEditAccountSheet(BuildContext context, String accountId) {
-  showModalBottomSheet<void>(
+Future<void> showEditAccountSheet(
+    BuildContext context, String accountId) async {
+  final disable = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     builder: (_) => AccountEditSheet(accountId: accountId),
   );
+  if (disable != true || !context.mounted) return;
+  await showDisableAccountSheet(context, accountId);
 }

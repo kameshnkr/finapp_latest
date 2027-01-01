@@ -34,3 +34,24 @@ accountRouter.post(
     accountController.reallocate(req as AuthedRequest, res)
   )
 );
+
+accountRouter.get(
+  "/:id/blockers",
+  asyncHandler((req, res) =>
+    accountController.blockers(req as AuthedRequest, res)
+  )
+);
+
+accountRouter.post(
+  "/:id/disable",
+  asyncHandler((req, res) =>
+    accountController.disable(req as AuthedRequest, res)
+  )
+);
+
+accountRouter.post(
+  "/:id/enable",
+  asyncHandler((req, res) =>
+    accountController.enable(req as AuthedRequest, res)
+  )
+);

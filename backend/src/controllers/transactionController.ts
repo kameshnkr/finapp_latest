@@ -27,6 +27,10 @@ const settleSchema = z.object({
     .optional(),
 });
 
+const deleteDraftsSchema = z.object({
+  transactionIds: z.array(z.string().transform((s) => BigInt(s))).min(1),
+});
+
 const updateSettledSchema = z.object({
   accountId: z.string().transform((s) => BigInt(s)),
   budgetId: z
@@ -120,6 +124,15 @@ export async function deleteDraftUpload(
 ): Promise<void> {
   const id = BigInt(z.string().regex(/^\d{1,19}$/).parse(req.params.id));
   res.json({ deleted: await txService.deleteDraftUpload(req.userId, id) });
+}
+
+export async function deleteManualDrafts(
+  req: AuthedRequest,
+  res: Response
+): Promise<void> {
+  const body = deleteDraftsSchema.parse(req.body);
+  await txService.deleteManualDrafts(req.userId, body.transactionIds);
+  res.json({ ok: true });
 }
 
 export async function listSettled(

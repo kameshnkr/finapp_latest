@@ -9,7 +9,7 @@ import { assertTakesManualEntries } from "./accountTypeRules.js";
 import { ensurePeriodFor, ensurePeriods, lockBudget } from "./budgetPeriodService.js";
 import { applySettlement, revertSettlement } from "./settlementService.js";
 import { addDays, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 import { subtractMoney } from "../utils/money.js";
 
 export async function createDraft(
@@ -27,8 +27,9 @@ export async function createDraft(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const acc = await accountRepo.getAccountForUser(client, userId, accountId);
+    const acc = await accountRepo.lockAccountForUser(client, userId, accountId);
     if (!acc) throw new HttpError(404, "Account not found");
+    assertEnabled(acc);
     assertTakesManualEntries(acc);
     const row = await txRepo.insertDraft(
       client,
@@ -54,6 +55,31 @@ export async function deleteDraftUpload(userId: bigint, uploadId: bigint): Promi
   const deleted = await txRepo.deleteDraftUpload(pool, userId, uploadId);
   if (deleted === 0) throw new HttpError(404, "This upload has no drafts left");
   return deleted;
+}
+
+/**
+ * Manual drafts only. Statement drafts go by whole upload: with some of them
+ * missing, the balance would no longer match the bank's.
+ */
+export async function deleteManualDrafts(userId: bigint, ids: bigint[]): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const rows = await txRepo.lockTransactionsForUser(client, userId, ids);
+    if (rows.length !== new Set(ids).size || rows.some((t) => t.status !== "draft")) {
+      throw new HttpError(409, "Some of these drafts are already settled or deleted");
+    }
+    if (rows.some((t) => t.source === "statement")) {
+      throw new HttpError(400, "Statement drafts can only be deleted by upload");
+    }
+    await txRepo.deleteTransactions(client, ids);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** How many settled transactions landed in one period of their budget. */

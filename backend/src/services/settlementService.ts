@@ -4,7 +4,7 @@ import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as periodRepo from "../repositories/budgetPeriodRepository.js";
 import type { TransactionRow } from "../repositories/transactionRepository.js";
 import type { TransactionType } from "../types/domain.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 
 /**
  * Settling moves real money only: the account balance and the budget's funds.
@@ -53,6 +53,8 @@ async function moveMoney(
 ): Promise<void> {
   const acc = await accountRepo.adjustAccountBalance(client, userId, tx.account_id, delta);
   if (!acc) throw new HttpError(404, "Account not found");
+  // Settling, editing and undoing all come through here
+  assertEnabled(acc);
   // Without a budget the change flows into the unallocated pool implicitly.
   if (budgetId === null) return;
   await allocationRepo.adjustAllocation(client, tx.account_id, budgetId, delta);
