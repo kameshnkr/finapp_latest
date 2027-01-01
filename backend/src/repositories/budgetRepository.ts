@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { nextId } from "../utils/id.js";
-import type { ResetType, ResetSchedule } from "../types/domain.js";
+import type { BudgetTemplate, ResetType, ResetSchedule } from "../types/domain.js";
 
 type Db = Pool | PoolClient;
 
@@ -11,6 +11,7 @@ export type BudgetRow = {
   reset_type: ResetType;
   reset_schedule: ResetSchedule | null;
   category_order: unknown;
+  template: BudgetTemplate | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -19,7 +20,7 @@ export type BudgetRow = {
 const BUDGET_COLS = `
   id, user_id, name,
   reset_type, reset_schedule,
-  category_order, version, created_at, updated_at`;
+  category_order, template, version, created_at, updated_at`;
 
 export async function countBudgetsForUser(db: Db, userId: bigint): Promise<number> {
   const r = await db.query<{ c: string }>(
@@ -31,10 +32,25 @@ export async function countBudgetsForUser(db: Db, userId: bigint): Promise<numbe
 
 export async function listBudgets(db: Db, userId: bigint): Promise<BudgetRow[]> {
   const r = await db.query<BudgetRow>(
-    `SELECT ${BUDGET_COLS} FROM budgets WHERE user_id = $1 ORDER BY created_at ASC`,
+    `SELECT ${BUDGET_COLS} FROM budgets WHERE user_id = $1 ORDER BY created_at ASC, id ASC`,
     [userId]
   );
   return r.rows;
+}
+
+/** Whether another budget than [exceptId] has this name, ignoring case. */
+export async function budgetNameExists(
+  db: Db,
+  userId: bigint,
+  name: string,
+  exceptId: bigint | null = null
+): Promise<boolean> {
+  const r = await db.query(
+    `SELECT 1 FROM budgets
+     WHERE user_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3::bigint LIMIT 1`,
+    [userId, name, exceptId]
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function getBudgetForUser(
@@ -67,18 +83,22 @@ export async function insertBudget(
   userId: bigint,
   name: string,
   resetType: ResetType,
-  resetSchedule: ResetSchedule | null
+  resetSchedule: ResetSchedule | null,
+  template: BudgetTemplate | null = null
 ): Promise<BudgetRow> {
   const id = nextId();
+  // Not now(): that is the same for everything created in one transaction, and
+  // budgets are listed in the order they were created
   const r = await db.query<BudgetRow>(
     `INSERT INTO budgets (
        id, user_id, name,
-       reset_type, reset_schedule, category_order
-     ) VALUES ($1, $2, $3, $4, $5::jsonb, '[]'::jsonb)
+       reset_type, reset_schedule, category_order, template, created_at
+     ) VALUES ($1, $2, $3, $4, $5::jsonb, '[]'::jsonb, $6, clock_timestamp())
      RETURNING ${BUDGET_COLS}`,
     [
       id, userId, name,
       resetType, resetSchedule ? JSON.stringify(resetSchedule) : null,
+      template,
     ]
   );
   return r.rows[0]!;

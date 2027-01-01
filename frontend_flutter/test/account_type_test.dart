@@ -12,6 +12,7 @@ import 'package:finapp/ui/transactions/settled_page.dart';
 import 'package:finapp/ui/transactions/statement_upload_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
 import 'package:finapp/ui/widgets/account_type_picker.dart';
+import 'package:finapp/utils/names.dart';
 import 'package:finapp/utils/period_labels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -227,6 +228,63 @@ void main() {
     expect(sent.last, {'name': 'Wallet', 'accountType': 'cash'});
   });
 
+  testWidgets('a new account shows how its name will be saved', (tester) async {
+    final sent = await _open(tester, {'HDFC Account': 'bank'}, Scaffold(
+      body: Builder(builder: (context) => TextButton(
+          onPressed: () => showCreateAccountSheet(context), child: const Text('open'))),
+    ));
+    await _tap(tester, 'open');
+    Future<void> type(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await _settle(tester);
+    }
+
+    await type('hdfc');
+    expect(find.text('You already have HDFC Account'), findsOneWidget);
+    await _tap(tester, 'Create');
+    expect(sent, isEmpty);
+    await type('My SBI Account');
+    expect(find.textContaining('Will be saved as'), findsNothing);
+    await type('petty cash');
+    expect(find.text('Will be saved as Petty Cash Account'), findsOneWidget);
+    await _tap(tester, 'Cash');
+    expect(find.text('Will be saved as Petty Cash'), findsOneWidget);
+    await _tap(tester, 'Bank');
+    await _tap(tester, 'Create');
+    expect(sent, hasLength(1));
+  });
+
+  test('account names', () {
+    for (final (typed, type, saved) in const [
+      ('my kotak account', 'bank', 'My Kotak Account'),
+      ('my HDFC account', 'bank', 'My HDFC Account'),
+      ('ICICI BANK ACCOUNT', 'bank', 'ICICI BANK Account'),
+      ('  Sbi  a/c ', 'bank', 'SBI Account'),
+      ('Account', 'bank', 'Account'),
+      ('axis account 2', 'bank', 'Axis Account 2'),
+      ('hdfc a/c joint', 'bank', 'HDFC Account Joint'),
+      ('joint accounts', 'bank', 'Joint Accounts'),
+      ('cash account', 'cash', 'Cash Account'),
+      (' ', 'bank', ''),
+    ]) {
+      expect(formatAccountName(typed, accountType: type), saved);
+    }
+  });
+
+  test('budget names', () {
+    for (final (typed, saved) in const [
+      ('goa trip', 'Goa Trip Budget'),
+      ('wedding fund', 'Wedding Fund'),
+      ('fund for car', 'Fund For Car'),
+      ('TRAVEL BUDGET 2027', 'TRAVEL Budget 2027'),
+      ('iPhone', 'iPhone Budget'),
+      ('refund', 'Refund Budget'),
+      (' ', ''),
+    ]) {
+      expect(formatBudgetName(typed), saved);
+    }
+  });
+
   testWidgets('each account card shows its type', (tester) async {
     await _open(tester, {'HDFC': 'bank', 'Wallet': 'cash'},
         Scaffold(body: AccountsTab(accountToShow: ValueNotifier(null))));
@@ -240,7 +298,10 @@ void main() {
 
   testWidgets('bank to cash: closing or keeping bank saves nothing', (tester) async {
     final sent = await _open(tester, {'A': 'bank'}, edit);
+    expect(find.textContaining('Will be saved as'), findsNothing); // only once changed
     await tester.enterText(find.byType(TextField), 'Renamed');
+    await _settle(tester);
+    expect(find.text('Will be saved as Renamed Account'), findsOneWidget);
     await _tap(tester, 'Cash');
     await _tap(tester, 'Save');
     expect(find.text('Recommended'), findsOneWidget);

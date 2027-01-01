@@ -3,6 +3,7 @@ import '../../utils/amount_formatter.dart';
 import 'budget_accounts_sheet.dart';
 
 enum HomeIssueAction {
+  gotIt('Got It'),
   settleDrafts('Settle Drafts'),
   settleDraftsFirst('Settle Drafts First'),
   adjustFunds('Adjust Funds'),
@@ -17,7 +18,7 @@ enum HomeIssueAction {
 /// A message in parts, as the names in it are bold.
 typedef IssueText = List<({String text, bool isName})>;
 
-/// Something the user should fix, shown in the bar on the home screen.
+/// Something the user should fix or know, shown in the bar on the home screen.
 class HomeIssue {
   const HomeIssue(
     this.text, {
@@ -49,6 +50,16 @@ class HomeIssue {
 
 ({String text, bool isName}) _name(String text) => (text: text, isName: true);
 ({String text, bool isName}) _plain(String text) => (text: text, isName: false);
+
+/// For a new user, about the budgets and accounts they start with.
+final welcomeIssue = HomeIssue(
+  [
+    _plain('These budgets, accounts, and categories are pre-created for your '
+        'reference. You can edit or remove them anytime.'),
+  ],
+  key: 'welcome',
+  action: HomeIssueAction.gotIt,
+);
 
 /// Pending drafts first, then accounts, then budgets, each with the one
 /// furthest below zero first.

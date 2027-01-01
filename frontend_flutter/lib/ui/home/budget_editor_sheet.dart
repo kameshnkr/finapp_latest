@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
+import '../../utils/names.dart';
 import '../widgets/account_type_picker.dart';
 import 'account_type_dialog.dart';
 
@@ -45,12 +46,30 @@ class _CreateSheetState extends State<_CreateSheet> {
   String get _title =>
       widget.type == _CreateType.budget ? 'New Budget' : 'New Account';
 
-  String get _hint =>
-      widget.type == _CreateType.budget ? 'e.g. Monthly Groceries' : 'e.g. HDFC Savings';
+  String get _hint => widget.type == _CreateType.budget
+      ? 'e.g. Wedding Fund'
+      : _accountType == 'cash'
+      ? 'e.g. Cash Wallet'
+      : 'e.g. HDFC Account';
+
+  NameHint get _nameHint {
+    final app = context.read<AppController>();
+    return widget.type == _CreateType.budget
+        ? nameHint(
+            _name.text,
+            name: formatBudgetName(_name.text),
+            taken: app.budgets.map((b) => b.name),
+          )
+        : nameHint(
+            _name.text,
+            name: formatAccountName(_name.text, accountType: _accountType),
+            taken: app.accounts.map((a) => a.name),
+          );
+  }
 
   Future<void> _create() async {
     final n = _name.text.trim();
-    if (n.isEmpty) return;
+    if (n.isEmpty || _nameHint.error != null) return;
     if (widget.type == _CreateType.account) {
       final type =
           await confirmAccountType(context, from: null, to: _accountType);
@@ -74,14 +93,15 @@ class _CreateSheetState extends State<_CreateSheet> {
     } catch (e) {
       if (!mounted) return;
       showTopSnack(context, 'Error: $e');
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      setState(() => _saving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Once created, until this has closed, it would be its own duplicate
+    final hint = _saving ? noNameHint : _nameHint;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20, 8, 20,
@@ -101,7 +121,14 @@ class _CreateSheetState extends State<_CreateSheet> {
             controller: _name,
             autofocus: true,
             textCapitalization: TextCapitalization.words,
-            decoration: InputDecoration(hintText: _hint),
+            decoration: InputDecoration(
+              hintText: _hint,
+              helperText: hint.helper,
+              helperMaxLines: 2,
+              errorText: hint.error,
+              errorMaxLines: 2,
+            ),
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _create(),
           ),
           if (widget.type == _CreateType.account) ...[
@@ -113,7 +140,7 @@ class _CreateSheetState extends State<_CreateSheet> {
           ],
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _saving ? null : _create,
+            onPressed: _saving || hint.error != null ? null : _create,
             child: const Text('Create'),
           ),
         ],

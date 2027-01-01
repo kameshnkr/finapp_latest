@@ -7,6 +7,7 @@ import '../../data/models/models.dart';
 import '../../core/snack_utils.dart';
 import '../../state/app_controller.dart';
 import '../../utils/amount_formatter.dart';
+import '../../utils/names.dart';
 import 'budget_accounts_sheet.dart';
 import 'budget_stats.dart';
 import 'category_transactions.dart';
@@ -159,6 +160,8 @@ class BudgetDetailScreen extends StatelessWidget {
               ],
             ),
           _DeletedCategoriesNote(categories: b.archivedCategories),
+          if (b.recommendedCategories.isNotEmpty)
+            _RecommendedCategories(budget: b),
 
           const SizedBox(height: 16),
         ],
@@ -237,6 +240,137 @@ class _DeletedCategoriesNote extends StatelessWidget {
         'Deleted categories · ₹${compactAmount(spent)} spent',
         style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+// ── Recommended categories ────────────────────────────────────────────────────
+
+/// Default categories the budget doesn't have, closed until tapped.
+class _RecommendedCategories extends StatefulWidget {
+  const _RecommendedCategories({required this.budget});
+  final BudgetDto budget;
+
+  @override
+  State<_RecommendedCategories> createState() => _RecommendedCategoriesState();
+}
+
+class _RecommendedCategoriesState extends State<_RecommendedCategories> {
+  bool _expanded = false;
+
+  /// Name of the one being added.
+  String? _adding;
+
+  Future<void> _add(RecommendedCategory c) async {
+    setState(() => _adding = c.name);
+    final app = context.read<AppController>();
+    try {
+      await app.api.upsertCategory(
+        widget.budget.id,
+        name: c.name,
+        estimated: '0',
+        categoryType: c.categoryType,
+      );
+      await app.refreshAccountsBudgets();
+      if (!mounted) return;
+      showTopSnack(context, '${c.name} added');
+    } catch (e) {
+      if (!mounted) return;
+      showTopSnack(context, "Couldn't add ${c.name}. Please try again.");
+    } finally {
+      if (mounted) setState(() => _adding = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final categories = widget.budget.recommendedCategories;
+    return Padding(
+      // As wide as the category cards above
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Material(
+        color: cs.surfaceContainerLowest,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: cs.outlineVariant.withAlpha(140)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Other recommended categories (${categories.length})',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_expanded) ...[
+              Divider(height: 1, color: cs.outlineVariant.withAlpha(140)),
+              const SizedBox(height: 4),
+              for (final c in categories)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 4, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                c.name,
+                                style: theme.textTheme.bodyMedium,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            CategoryTypeBadge(type: c.categoryType),
+                          ],
+                        ),
+                      ),
+                      TextButton.icon(
+                        // One at a time: the list changes once it is added
+                        onPressed: _adding == null ? () => _add(c) : null,
+                        icon: _adding == c.name
+                            ? const SizedBox.square(
+                                dimension: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.add, size: 16),
+                        label: const Text('Add'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 4),
+            ],
+          ],
         ),
       ),
     );
@@ -696,7 +830,14 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     }
   }
 
+  /// A budget always keeps one category.
+  bool get _isLast => widget.budget.categories.length <= 1;
+
   Future<void> _delete() async {
+    if (_isLast) {
+      showTopSnack(context, 'A budget needs at least one category');
+      return;
+    }
     final cs = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -817,7 +958,11 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
             ),
             const SizedBox(width: 8),
             IconButton(
-              icon: Icon(Icons.delete_outline, size: 17, color: cs.error),
+              icon: Icon(
+                Icons.delete_outline,
+                size: 17,
+                color: _isLast ? cs.outlineVariant : cs.error,
+              ),
               tooltip: 'Delete',
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
@@ -1015,6 +1160,17 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    // An older name stays as it is until it is changed
+    final hint = _saving || _name.text.trim() == widget.budget.name
+        ? noNameHint
+        : nameHint(
+            _name.text,
+            name: formatBudgetName(_name.text),
+            taken: [
+              for (final b in context.read<AppController>().budgets)
+                if (b.id != widget.budget.id) b.name,
+            ],
+          );
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1040,7 +1196,14 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
             controller: _name,
             autofocus: true,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Budget name'),
+            decoration: InputDecoration(
+              labelText: 'Budget name',
+              helperText: hint.helper,
+              helperMaxLines: 2,
+              errorText: hint.error,
+              errorMaxLines: 2,
+            ),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
@@ -1066,7 +1229,7 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
           ],
           const SizedBox(height: 20),
           FilledButton(
-            onPressed: _saving ? null : _save,
+            onPressed: _saving || hint.error != null ? null : _save,
             child: const Text('Save Changes'),
           ),
         ],

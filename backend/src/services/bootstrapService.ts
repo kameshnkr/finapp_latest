@@ -4,6 +4,7 @@ import * as accountRepo from "../repositories/accountRepository.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
+import { DEFAULT_ACCOUNTS, DEFAULT_BUDGETS } from "./defaultBudgets.js";
 
 async function ensureDisplayOrder(
   client: PoolClient,
@@ -18,50 +19,45 @@ async function ensureDisplayOrder(
   );
 }
 
-export async function ensureDefaultDataForUser(userId: bigint): Promise<void> {
+/** Returns whether anything was created, so only for a new user. */
+export async function ensureDefaultDataForUser(userId: bigint): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const ac = await accountRepo.countAccountsForUser(client, userId);
-    const bc = await budgetRepo.countBudgetsForUser(client, userId);
-    if (ac >= 1 && bc >= 1) {
+    // Two first logins at once would otherwise both create everything
+    await client.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+    const noAccounts = (await accountRepo.countAccountsForUser(client, userId)) === 0;
+    const noBudgets = (await budgetRepo.countBudgetsForUser(client, userId)) === 0;
+    if (!noAccounts && !noBudgets) {
       await client.query("COMMIT");
-      return;
+      return false;
     }
 
-    const axis = await accountRepo.insertAccount(client, userId, "Axis Account", "0");
-    const hdfc = await accountRepo.insertAccount(client, userId, "HDFC Account", "0");
-    await ensureDisplayOrder(client, userId, [axis.id, hdfc.id]);
+    if (noAccounts) {
+      const ids: bigint[] = [];
+      for (const a of DEFAULT_ACCOUNTS) {
+        ids.push((await accountRepo.insertAccount(client, userId, a.name, "0", a.accountType)).id);
+      }
+      await ensureDisplayOrder(client, userId, ids);
+    }
 
-    const monthly = await budgetRepo.insertBudget(
-      client, userId, "Monthly Budget", "manual", null
+    if (noBudgets) {
+      for (const d of DEFAULT_BUDGETS) {
+        const budget = await budgetRepo.insertBudget(
+          client, userId, d.name, d.resetSchedule ? "scheduled" : "manual", d.resetSchedule, d.template
+        );
+        await categoryRepo.insertCategories(client, budget.id, d.categories.filter((c) => c.active));
+      }
+    }
+
+    const accounts = await accountRepo.listAccounts(client, userId);
+    const budgets = await budgetRepo.listBudgets(client, userId);
+    await allocationRepo.insertEmptyAllocations(
+      client, accounts.map((a) => a.id), budgets.map((b) => b.id)
     );
-    const travel = await budgetRepo.insertBudget(
-      client, userId, "Travel Budget", "manual", null
-    );
-    const home = await budgetRepo.insertBudget(
-      client, userId, "Home Renovation Budget", "manual", null
-    );
-
-    for (const b of [monthly, travel, home]) {
-      await allocationRepo.upsertAllocation(client, axis.id, b.id, "0");
-      await allocationRepo.upsertAllocation(client, hdfc.id, b.id, "0");
-    }
-
-    const monthlyCats = ["Electricity Bill", "House EMI", "Groceries", "Shopping"];
-    for (const name of monthlyCats) {
-      await categoryRepo.insertCategory(client, monthly.id, name, "0");
-    }
-    const travelCats = ["Flights", "Hotels", "Food"];
-    for (const name of travelCats) {
-      await categoryRepo.insertCategory(client, travel.id, name, "0");
-    }
-    const homeCats = ["Materials", "Labor", "Permits"];
-    for (const name of homeCats) {
-      await categoryRepo.insertCategory(client, home.id, name, "0");
-    }
 
     await client.query("COMMIT");
+    return true;
   } catch (e) {
     await client.query("ROLLBACK");
     throw e;

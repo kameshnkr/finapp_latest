@@ -2,19 +2,26 @@ import { pool } from "../db/pool.js";
 import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as accountRepo from "../repositories/accountRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
+import * as categoryRepo from "../repositories/categoryRepository.js";
 import { ensurePeriods } from "./budgetPeriodService.js";
 import { startOfDayIso } from "../utils/calendarDate.js";
+import { HttpError } from "../utils/errors.js";
+import { formatBudgetName } from "../utils/names.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
 export async function createBudget(
   userId: bigint,
-  name: string,
+  typedName: string,
   resetType: ResetType,
   resetSchedule: ResetSchedule | null
 ) {
+  const name = formatBudgetName(typedName);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    if (await budgetRepo.budgetNameExists(client, userId, name)) {
+      throw new HttpError(409, `You already have ${name}`);
+    }
     const b = await budgetRepo.insertBudget(
       client,
       userId,
@@ -22,6 +29,8 @@ export async function createBudget(
       resetType,
       resetSchedule
     );
+    // A budget always has at least one category
+    await categoryRepo.insertCategory(client, b.id, "General", "0");
     const period = await ensurePeriods(client, b);
     const accounts = await accountRepo.listAccounts(client, userId);
     for (const a of accounts) {

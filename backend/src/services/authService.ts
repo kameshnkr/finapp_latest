@@ -8,7 +8,7 @@ import { HttpError } from "../utils/errors.js";
 export async function loginWithStaticOtp(
   email: string,
   otp: string
-): Promise<{ token: string; userId: bigint; email: string }> {
+): Promise<{ token: string; userId: bigint; email: string; createdDefaults: boolean }> {
   if (otp !== env.staticOtp) {
     throw new HttpError(401, "Invalid OTP");
   }
@@ -20,9 +20,9 @@ export async function loginWithStaticOtp(
   if (!user) {
     user = await userRepo.createUser(pool, normalized);
   }
-  await ensureDefaultDataForUser(user.id);
+  const createdDefaults = await ensureDefaultDataForUser(user.id);
   const session = await sessionRepo.createSession(pool, user.id);
-  return { token: session.token, userId: user.id, email: user.email };
+  return { token: session.token, userId: user.id, email: user.email, createdDefaults };
 }
 
 export async function logout(token: string): Promise<void> {

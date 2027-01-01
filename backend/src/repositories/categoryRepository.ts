@@ -25,13 +25,44 @@ export async function insertCategory(
   categoryType: string = "variable"
 ): Promise<CategoryRow> {
   const id = nextId();
+  // clock_timestamp() keeps the order of those created in one transaction
   const r = await client.query<CategoryRow>(
-    `INSERT INTO budget_categories (id, budget_id, name, estimated, category_type)
-     VALUES ($1, $2, $3, $4::numeric, $5)
+    `INSERT INTO budget_categories (id, budget_id, name, estimated, category_type, created_at)
+     VALUES ($1, $2, $3, $4::numeric, $5, clock_timestamp())
      RETURNING ${CATEGORY_COLS}`,
     [id, budgetId, name, estimated, categoryType]
   );
   return r.rows[0]!;
+}
+
+export async function countCategories(
+  client: Pool | PoolClient,
+  budgetId: bigint
+): Promise<number> {
+  const r = await client.query<{ c: string }>(
+    `SELECT COUNT(*)::text AS c FROM budget_categories WHERE budget_id = $1 AND archived_at IS NULL`,
+    [budgetId]
+  );
+  return Number(r.rows[0]!.c);
+}
+
+/** Several at once, listed in the given order. */
+export async function insertCategories(
+  client: Pool | PoolClient,
+  budgetId: bigint,
+  categories: { name: string; categoryType: string }[]
+): Promise<void> {
+  await client.query(
+    `INSERT INTO budget_categories (id, budget_id, name, estimated, category_type, created_at)
+     SELECT c.id, $1, c.name, 0, c.type, clock_timestamp() + c.n * interval '1 microsecond'
+     FROM unnest($2::bigint[], $3::text[], $4::text[]) WITH ORDINALITY AS c(id, name, type, n)`,
+    [
+      budgetId,
+      categories.map(() => nextId()),
+      categories.map((c) => c.name),
+      categories.map((c) => c.categoryType),
+    ]
+  );
 }
 
 export async function updateCategoryNameAndEstimated(
@@ -85,7 +116,7 @@ export async function listCategoriesForBudgets(
     `SELECT ${CATEGORY_COLS}
      FROM budget_categories
      WHERE budget_id = ANY($1::bigint[])
-     ORDER BY budget_id, created_at ASC`,
+     ORDER BY budget_id, created_at ASC, id ASC`,
     [budgetIds]
   );
   return r.rows;

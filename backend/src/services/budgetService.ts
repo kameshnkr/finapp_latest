@@ -3,6 +3,7 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as categoryRepo from "../repositories/categoryRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
 import * as periodRepo from "../repositories/budgetPeriodRepository.js";
+import { recommendedCategories } from "./defaultBudgets.js";
 import {
   applyScheduleChange,
   ensurePeriods,
@@ -11,6 +12,7 @@ import {
 } from "./budgetPeriodService.js";
 import { startOfDayIso, todayForUser, type CalendarDate } from "../utils/calendarDate.js";
 import { HttpError } from "../utils/errors.js";
+import { formatBudgetName } from "../utils/names.js";
 import { atLeastZero, subtractMoney, sumMoney } from "../utils/money.js";
 import type { ResetType, ResetSchedule } from "../types/domain.js";
 
@@ -89,6 +91,7 @@ export async function listBudgetsWithCategories(
           categoryType: c.category_type,
           spent: spentOf(c),
         })),
+      recommendedCategories: recommendedCategories(b.template, visible.map((c) => c.name)),
     };
   });
 }
@@ -108,12 +111,18 @@ export async function updateBudgetMeta(
   try {
     await client.query("BEGIN");
     const budget = await lockBudget(client, userId, budgetId);
+    // Only a new name is formatted: older ones stay until they are changed
+    const renamed = body.name !== budget.name;
+    const name = renamed ? formatBudgetName(body.name) : budget.name;
+    if (renamed && (await budgetRepo.budgetNameExists(client, userId, name, budgetId))) {
+      throw new HttpError(409, `You already have ${name}`);
+    }
     await applyScheduleChange(client, budget, body, today);
     const row = await budgetRepo.updateBudgetMeta(
       client,
       userId,
       budgetId,
-      body.name,
+      name,
       body.resetType,
       body.resetType === "scheduled" ? body.resetSchedule : null,
       body.version
@@ -184,6 +193,10 @@ export async function deleteCategory(
     await ensurePeriods(client, await lockBudget(client, userId, budgetId), today);
     const ok = await categoryRepo.archiveCategory(client, budgetId, categoryId);
     if (!ok) throw new HttpError(404, "Category not found");
+    // The budget is locked, so two deletes at once can't get past this either
+    if ((await categoryRepo.countCategories(client, budgetId)) === 0) {
+      throw new HttpError(400, "A budget needs at least one category");
+    }
     await client.query("COMMIT");
     return { ok: true };
   } catch (e) {

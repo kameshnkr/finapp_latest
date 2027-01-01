@@ -233,7 +233,7 @@ async function main(): Promise<void> {
 
   // ───────────────────────────────────────────────────────────────────────
   console.log("\n8. Renames and schedule changes");
-  const meta = async (b: { id: bigint }, today: string, schedule: ResetSchedule | null, name = "Renamed") =>
+  const meta = async (b: { id: bigint }, today: string, schedule: ResetSchedule | null, name = `Renamed ${b.id} Budget`) =>
     updateBudgetMeta(user, b.id, {
       name, resetType: schedule ? "scheduled" : "manual", resetSchedule: schedule,
       version: (await view(b, today)).version,

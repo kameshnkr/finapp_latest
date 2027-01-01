@@ -18,6 +18,9 @@ export type TransactionType = "expense" | "expense_refund" | "transfer" | "balan
 
 export type ResetType = "scheduled" | "manual";
 
+/** Default budget with recommended categories. */
+export type BudgetTemplate = "monthly";
+
 export type ResetSchedule = {
   type: "every_month_on_date";
   /** Day of month (1–28). null when is_last_day_of_month is true. */
