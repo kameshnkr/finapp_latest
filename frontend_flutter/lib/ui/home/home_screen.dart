@@ -53,17 +53,25 @@ class _HomeScreenState extends State<HomeScreen> {
     // IndexedStack keeps both sections' internal state (nav index, tab
     // controllers, scroll position) alive across toggles, instead of
     // rebuilding either section from scratch every time the user switches.
+    // Both show a snackbar that is still there when coming back from another
+    // screen: HeroMode keeps the hidden one out of that transition.
     return IndexedStack(
       index: _isBanking ? 0 : 1,
       children: [
-        _BankingSectionRoot(
-          globalSwitcher: bankingSwitcher,
-          onLogout: () async => app.logout(),
+        HeroMode(
+          enabled: _isBanking,
+          child: _BankingSectionRoot(
+            globalSwitcher: bankingSwitcher,
+            onLogout: () async => app.logout(),
+          ),
         ),
-        InvestmentsSectionRoot(
-          globalSwitcher: investmentsSwitcher,
-          onLogout: () async => app.logout(),
-          isActive: !_isBanking,
+        HeroMode(
+          enabled: !_isBanking,
+          child: InvestmentsSectionRoot(
+            globalSwitcher: investmentsSwitcher,
+            onLogout: () async => app.logout(),
+            isActive: !_isBanking,
+          ),
         ),
       ],
     );
@@ -333,6 +341,9 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
         _showIssue(issue);
       case HomeIssueAction.addTransaction:
       case HomeIssueAction.uploadStatement:
+      case HomeIssueAction.viewUpload:
+      case HomeIssueAction.reviewUpload:
+      case HomeIssueAction.viewFailedUpload:
         Navigator.of(context).push<void>(
           MaterialPageRoute<void>(
             builder: (_) => TransactionsScreen(
@@ -351,6 +362,7 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     final app = context.watch<AppController>();
     final draftCount = app.draftCount;
     final allIssues = [
+      ?uploadIssue(app.upload.phase, app.upload.jobId),
       if (app.showWelcome) welcomeIssue,
       ...findHomeIssues(app.accounts, draftCount),
     ];

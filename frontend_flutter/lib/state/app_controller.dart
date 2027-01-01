@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/api_client.dart';
 import '../data/finapp_api.dart';
 import '../data/models/models.dart';
 import '../data/session_store.dart';
+import 'statement_upload.dart';
 
 /// Pagination state for a single transaction list (drafts or settled).
 class TxPageState {
@@ -42,11 +45,33 @@ class AppController extends ChangeNotifier {
   })  : _client = apiClient ?? ApiClient(),
         _session = sessionStore ?? SessionStore() {
     _api = FinappApi(_client);
+    upload = StatementUpload(
+      api: _api,
+      session: _session,
+      onImported: refreshAll, // the accounts too, for their last statement date
+    )..addListener(_onUploadChanged);
   }
 
   final ApiClient _client;
   final SessionStore _session;
   late final FinappApi _api;
+
+  /// Tells its own listeners about every step, and those of this only about a
+  /// new [UploadPhase].
+  late final StatementUpload upload;
+  UploadPhase _uploadPhase = UploadPhase.none;
+
+  void _onUploadChanged() {
+    if (upload.phase == _uploadPhase) return;
+    _uploadPhase = upload.phase;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    upload.dispose();
+    super.dispose();
+  }
 
   String? _token;
   UserDto? user;
@@ -167,6 +192,7 @@ class AppController extends ChangeNotifier {
     await _session.clear();
     _client.token = null;
     _token = null;
+    upload.clear();
     user = null;
     showWelcome = false;
     accounts = [];
@@ -206,6 +232,7 @@ class AppController extends ChangeNotifier {
 
   /// Reloads everything. The filters in use are kept.
   Future<void> refreshAll() async {
+    unawaited(upload.check());
     _keepRangeCurrent();
     final seq = ++_reloadSeq;
     loading = true;
@@ -259,6 +286,7 @@ class AppController extends ChangeNotifier {
   /// Checks for drafts added or settled elsewhere, such as a statement that
   /// finished processing after its page was closed. Reloads only if there are any.
   Future<void> checkForNewDrafts() async {
+    unawaited(upload.check());
     if (loading) return;
     final seq = _reloadSeq;
     final summary = await _fetchDraftSummary();

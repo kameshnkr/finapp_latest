@@ -60,10 +60,11 @@ const _Tone _red = (
   strong: AppColors.loss,
 );
 
-/// Blue for information, amber for pending drafts, red for anything negative.
+/// Blue for information, amber for what waits for the user, red for anything
+/// negative or failed.
 _Tone _toneOf(HomeIssue issue) => switch (issue.action) {
-  HomeIssueAction.gotIt => _blue,
-  HomeIssueAction.settleDrafts => _amber,
+  HomeIssueAction.gotIt || HomeIssueAction.viewUpload => _blue,
+  HomeIssueAction.settleDrafts || HomeIssueAction.reviewUpload => _amber,
   _ => _red,
 };
 
@@ -264,7 +265,7 @@ class _IssuePagesState extends State<_IssuePages> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    issue.action == HomeIssueAction.gotIt
+                    _toneOf(issue) == _blue
                         ? Icons.info_rounded
                         : Icons.error_rounded,
                     size: _iconSize,

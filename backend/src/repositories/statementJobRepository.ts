@@ -15,8 +15,13 @@ export type StatementJobRow = {
 
 type Db = Pool | PoolClient;
 
-/** Not finished, failed or cancelled yet. */
-const UNFINISHED = `status IN ('UPLOADING', 'PROCESSING', 'VALIDATING', 'SAVING', 'AWAITING_CONFIRMATION')`;
+const PENDING = `status IN ('UPLOADING', 'PROCESSING', 'VALIDATING', 'SAVING', 'AWAITING_CONFIRMATION')`;
+
+/** An upload counts as cancelled this long after it started, whatever its status says. */
+const RECENT = `created_at > now() - interval '60 minutes'`;
+
+/** Not finished, failed, cancelled or expired yet. */
+const UNFINISHED = `(${PENDING} AND ${RECENT})`;
 
 export async function createJob(
   db: Db,
@@ -117,12 +122,36 @@ export async function getJob(
   db: Db,
   id: string,
   userId: bigint
-): Promise<StatementJobRow | null> {
-  const r = await db.query<StatementJobRow>(
-    `SELECT * FROM statement_jobs WHERE id = $1 AND user_id = $2`,
+): Promise<(StatementJobRow & { expired: boolean }) | null> {
+  const r = await db.query<StatementJobRow & { expired: boolean }>(
+    `SELECT *, (${PENDING} AND NOT ${RECENT}) AS expired
+     FROM statement_jobs WHERE id = $1 AND user_id = $2`,
     [id, userId]
   );
   return r.rows[0] ?? null;
+}
+
+/** The user's last upload, if it is recent and wasn't cancelled. */
+export async function getLatestJob(
+  db: Db,
+  userId: bigint
+): Promise<Pick<StatementJobRow, "id" | "status"> | null> {
+  const r = await db.query<Pick<StatementJobRow, "id" | "status">>(
+    `SELECT id, status FROM statement_jobs
+     WHERE user_id = $1 AND ${RECENT}
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId]
+  );
+  const job = r.rows[0];
+  return job && job.status !== "REJECTED" ? job : null;
+}
+
+export async function hasUnfinishedJob(db: Db, userId: bigint): Promise<boolean> {
+  const r = await db.query(
+    `SELECT 1 FROM statement_jobs WHERE user_id = $1 AND ${UNFINISHED} LIMIT 1`,
+    [userId]
+  );
+  return r.rows.length > 0;
 }
 
 /** The uploads of an account that could still add drafts, newest first. */

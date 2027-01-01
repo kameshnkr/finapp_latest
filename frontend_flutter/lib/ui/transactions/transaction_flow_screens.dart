@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/app_controller.dart';
+import '../../state/statement_upload.dart';
 import '../widgets/date_filter_bar.dart';
 import 'add_draft_page.dart';
 import 'drafts_page.dart';
@@ -81,7 +82,7 @@ class _TransactionsScreenState extends State<TransactionsScreen>
   /// current one, without leaving the current one.
   void _onTabChanged() {
     if (_tabCtrl.index == _tab) return;
-    _tab = _tabCtrl.index;
+    setState(() => _tab = _tabCtrl.index);
     _resetFilters();
   }
 
@@ -99,7 +100,8 @@ class _TransactionsScreenState extends State<TransactionsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final draftCount = context.watch<AppController>().drafts.length;
+    final app = context.watch<AppController>();
+    final draftCount = app.drafts.length;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Transactions'),
@@ -114,13 +116,13 @@ class _TransactionsScreenState extends State<TransactionsScreen>
                 splashBorderRadius: BorderRadius.circular(8),
                 tabs: [
                   // ── 0: Add Draft ──────────────────────────────────────
-                  const _FittedTab(
+                  _FittedTab(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.add_circle_outline_rounded, size: 15),
-                        SizedBox(width: 6),
-                        Text('Add Draft'),
+                        _AddDraftIcon(app.upload.phase),
+                        const SizedBox(width: 6),
+                        const Text('Add Draft'),
                       ],
                     ),
                   ),
@@ -161,7 +163,10 @@ class _TransactionsScreenState extends State<TransactionsScreen>
         child: TabBarView(
           controller: _tabCtrl,
           children: [
-            _AddDraftContent(initialAccountId: _draftAccountId),
+            _AddDraftContent(
+              initialAccountId: _draftAccountId,
+              open: _tab == 0,
+            ),
             DraftsPage(
               onAddDrafts: () => _tabCtrl.animateTo(0),
               onViewSettled: () => _tabCtrl.animateTo(2),
@@ -177,9 +182,12 @@ class _TransactionsScreenState extends State<TransactionsScreen>
 // ── Add Draft tab content  (Manual / Statement toggle + page) ─────────────────
 
 class _AddDraftContent extends StatefulWidget {
-  const _AddDraftContent({this.initialAccountId});
+  const _AddDraftContent({this.initialAccountId, required this.open});
 
   final String? initialAccountId;
+
+  /// Whether this is the current tab.
+  final bool open;
 
   @override
   State<_AddDraftContent> createState() => _AddDraftContentState();
@@ -189,14 +197,17 @@ class _AddDraftContentState extends State<_AddDraftContent> {
   late bool _isStatement;
 
   /// Opens on Statement, unless only Manual can be used: for a cash account, or
-  /// when there are no others.
+  /// when there are no others. Always when there is an upload to show.
   @override
   void initState() {
     super.initState();
-    final accounts = context.read<AppController>().accounts;
+    final app = context.read<AppController>();
+    final accounts = app.accounts;
     final id = widget.initialAccountId;
     final usable = id == null ? accounts : accounts.where((a) => a.id == id);
-    _isStatement = usable.isEmpty || usable.any((a) => !a.isCash);
+    _isStatement = usable.isEmpty ||
+        usable.any((a) => !a.isCash) ||
+        (id == null && app.upload.phase != UploadPhase.none);
   }
 
   @override
@@ -219,7 +230,10 @@ class _AddDraftContentState extends State<_AddDraftContent> {
         ),
         Expanded(
           child: _isStatement
-              ? StatementUploadPage(initialAccountId: widget.initialAccountId)
+              ? StatementUploadPage(
+                  initialAccountId: widget.initialAccountId,
+                  open: widget.open,
+                )
               : AddDraftPage(
                   initialAccountId: widget.initialAccountId,
                   onUseStatement: () => setState(() => _isStatement = true),
@@ -405,6 +419,79 @@ class _FittedTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Tab(child: FittedBox(fit: BoxFit.scaleDown, child: child));
+}
+
+/// The icon of the Add Draft tab. Stands out while a statement is uploaded, and
+/// when that needs the user.
+class _AddDraftIcon extends StatefulWidget {
+  const _AddDraftIcon(this.phase);
+  final UploadPhase phase;
+
+  @override
+  State<_AddDraftIcon> createState() => _AddDraftIconState();
+}
+
+class _AddDraftIconState extends State<_AddDraftIcon>
+    with SingleTickerProviderStateMixin {
+  late final _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 2),
+  );
+
+  bool get _running =>
+      widget.phase == UploadPhase.sending ||
+      widget.phase == UploadPhase.processing;
+
+  void _update() => _running ? _spin.repeat() : _spin.stop();
+
+  @override
+  void initState() {
+    super.initState();
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(_AddDraftIcon old) {
+    super.didUpdateWidget(old);
+    _update();
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return switch (widget.phase) {
+      UploadPhase.none || UploadPhase.completed => const Icon(
+          Icons.add_circle_outline_rounded,
+          size: 15,
+        ),
+      UploadPhase.sending || UploadPhase.processing => Container(
+          padding: const EdgeInsets.all(3),
+          decoration:
+              BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+          child: RotationTransition(
+            turns: _spin,
+            child: Icon(
+              Icons.sync_rounded,
+              size: 14,
+              color: cs.onPrimary,
+              semanticLabel: 'Statement upload in progress',
+            ),
+          ),
+        ),
+      _ => Icon(
+          Icons.error_rounded,
+          size: 20,
+          color: cs.error,
+          semanticLabel: 'Statement upload needs you',
+        ),
+    };
+  }
 }
 
 class _CountChip extends StatelessWidget {

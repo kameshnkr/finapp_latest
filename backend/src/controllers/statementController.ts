@@ -70,7 +70,7 @@ export async function uploadStatement(
     });
 
     const jobId = randomUUID();
-    await jobRepo.createJob(pool, jobId, req.userId, accountId);
+    await createOnlyJob(jobId, req.userId, accountId);
 
     // Immediately move job to PROCESSING before kicking off async work
     await jobRepo.updateJobStatus(pool, jobId, "PROCESSING", "Extracting transactions...");
@@ -92,6 +92,36 @@ export async function uploadStatement(
   }
 }
 
+/** One upload at a time: the app follows only one. */
+async function createOnlyJob(jobId: string, userId: bigint, accountId: bigint): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // So that two at the same moment can't both find none
+    await client.query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", [userId]);
+    if (await jobRepo.hasUnfinishedJob(client, userId)) {
+      throw new HttpError(
+        409,
+        "Another statement upload is not finished yet. Complete or cancel it first.",
+        "UPLOAD_IN_PROGRESS"
+      );
+    }
+    await jobRepo.createJob(client, jobId, userId, accountId);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** How the app finds an upload again after it was left or closed. */
+export async function getLatest(req: AuthedRequest, res: Response): Promise<void> {
+  const job = await jobRepo.getLatestJob(pool, req.userId);
+  res.json({ upload: job && { job_id: job.id, status: job.status } });
+}
+
 export async function getStatus(
   req: AuthedRequest,
   res: Response
@@ -99,6 +129,11 @@ export async function getStatus(
   const jobId = z.string().min(1).parse(req.query.job_id);
   const job = await jobRepo.getJob(pool, jobId, req.userId);
   if (!job) throw new HttpError(404, "Job not found");
+
+  if (job.expired) {
+    res.json({ status: "REJECTED", expired: true });
+    return;
+  }
 
   if (job.status === "COMPLETED") {
     res.json({ status: "COMPLETED", result: job.result });
@@ -162,6 +197,9 @@ export async function confirmStatement(
   const body = confirmBodySchema.parse(req.body);
   const job = await jobRepo.getJob(pool, body.job_id, req.userId);
   if (!job) throw new HttpError(404, "Job not found");
+  if (job.expired) {
+    throw new HttpError(409, "This upload has expired. Please upload the statement again.");
+  }
   if (job.status !== "AWAITING_CONFIRMATION") {
     throw new HttpError(409, `Job is not awaiting confirmation (status: ${job.status})`);
   }

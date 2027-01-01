@@ -254,7 +254,7 @@ export async function processStatement(
   isLatestStatement: boolean | null,
   pdfAccess: PdfAccess = { encrypted: false }
 ): Promise<void> {
-  /** Stops here once the user has cancelled it. */
+  /** Stops here once the user has cancelled it, or it has expired. */
   const progress = async (status: JobStatus, message: string, db: Pool | PoolClient = pool) => {
     if (!(await jobRepo.updateJobStatus(db, jobId, status, message))) throw new UploadCancelled();
   };
@@ -654,7 +654,7 @@ export async function processStatement(
     );
   } catch (err) {
     if (err instanceof UploadCancelled) {
-      console.log(`[statement][job:${jobId}] 🚫 Cancelled by the user`);
+      console.log(`[statement][job:${jobId}] 🚫 Cancelled or expired`);
       return;
     }
     const message = err instanceof Error ? err.message : "Unknown processing error";
