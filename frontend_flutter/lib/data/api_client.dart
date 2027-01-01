@@ -123,11 +123,9 @@ class ApiClient {
     return _decode(res);
   }
 
-  Future<void> deletePath(String path) async {
+  Future<dynamic> deletePath(String path) async {
     final res = await _http.delete(_uri(path), headers: _headers());
-    if (res.statusCode >= 400) {
-      throw ApiException(res.statusCode, res.body);
-    }
+    return _decode(res);
   }
 
   dynamic _decode(http.Response res) {

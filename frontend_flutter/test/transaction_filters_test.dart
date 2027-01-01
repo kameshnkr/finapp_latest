@@ -50,6 +50,10 @@ class _Server {
   final settledQueries = <Map<String, String>>[];
   final draftQueries = <Map<String, String>>[];
   List<String> drafts = ['1', '2'];
+
+  /// A second page of drafts. It fails to load when [olderFails].
+  List<String>? olderDrafts;
+  bool olderFails = false;
   Future<List<String>> Function(Map<String, String> query)? onSettled;
   bool hasMore = false;
 
@@ -81,7 +85,14 @@ class _Server {
           ]});
         case '/api/transactions/drafts':
           draftQueries.add(q);
-          return ok({'transactions': drafts.map(_tx).toList(), 'nextCursor': null, 'hasMore': false});
+          if (q.containsKey('cursor')) {
+            if (olderFails) return http.Response('no', 500);
+            return ok({'transactions': olderDrafts!.map(_tx).toList(), 'nextCursor': null, 'hasMore': false});
+          }
+          return ok({
+            'transactions': drafts.map(_tx).toList(),
+            'nextCursor': olderDrafts == null ? null : 'older', 'hasMore': olderDrafts != null,
+          });
         case '/api/transactions/settled':
           settledQueries.add(q);
           final more = hasMore;
@@ -252,6 +263,104 @@ void main() {
       expect(find.byTooltip('Clear filters'), findsNothing);
     });
 
+    for (final (name, page) in const [('settled', SettledPage()), ('drafts', DraftsPage())]) {
+      testWidgets('$name: no filter button on an empty list, unless a filter emptied it', (tester) async {
+        phone(tester);
+        final s = _Server()
+          ..drafts = []
+          ..onSettled = (_) async => [];
+        await openWith(tester, s, Scaffold(body: page));
+        final button = find.byIcon(Icons.filter_alt_rounded);
+        expect(button, findsNothing);
+
+        await s.app.applyFilters(filter: const TransactionFilter(accountIds: {'1'}));
+        await tester.pumpAndSettle();
+        expect(button, findsOneWidget);
+        await tap(tester, find.byTooltip('Clear filters'));
+        expect(button, findsNothing);
+      });
+    }
+
+    testWidgets('a long press on a draft starts picking several, with that one', (tester) async {
+      phone(tester);
+      await open(tester, const Scaffold(body: DraftsPage()));
+      Future<void> hold(String draft) async {
+        await tester.longPress(find.text(draft));
+        await tester.pumpAndSettle();
+      }
+
+      await hold('Shop 1');
+      expect(find.text('Settle Selected (1)'), findsOneWidget);
+      await tap(tester, find.text('Shop 2'));
+      expect(find.text('Settle Selected (2)'), findsOneWidget);
+      await hold('Shop 2'); // while picking, the same as a tap
+      expect(find.text('Settle Selected (1)'), findsOneWidget);
+
+      // Also out of settling a single one
+      await tap(tester, find.byIcon(Icons.close_rounded));
+      await tap(tester, find.text('Shop 1'));
+      expect(find.text('Settle Multiple'), findsNothing);
+      await hold('Shop 2');
+      expect(find.text('Settle Selected (1)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('select all is ticked only if tapped, or everything is picked', (tester) async {
+      phone(tester);
+      final s = _Server()..drafts = ['1', '2', '31'];
+      await openWith(tester, s, const Scaffold(body: DraftsPage()));
+      Finder box(IconData icon) => find.descendant(
+          of: find.widgetWithText(InkWell, 'Select all'), matching: find.byIcon(icon));
+      final ticked = box(Icons.check_box_rounded);
+      final unticked = box(Icons.check_box_outline_blank_rounded);
+
+      // The only credit: every credit is picked, but nothing says "all"
+      await tester.longPress(find.text('Shop 31'));
+      await tester.pumpAndSettle();
+      expect(unticked, findsOneWidget);
+      await tap(tester, find.text('Select all'));
+      await tap(tester, find.text('OK'));
+      expect(ticked, findsOneWidget);
+      expect(find.text('Settle Selected (1)'), findsOneWidget);
+      await tap(tester, find.text('Shop 31'));
+      expect(unticked, findsOneWidget);
+
+      // Picking by hand after that is not "all" either
+      await tap(tester, find.text('Shop 1'));
+      await tap(tester, find.text('Shop 2'));
+      expect(unticked, findsOneWidget);
+
+      s.drafts = ['1', '2'];
+      await s.app.refreshAll();
+      await tester.pumpAndSettle();
+      expect(ticked, findsOneWidget); // now these are all there is
+      await tap(tester, find.text('Select all'));
+      expect(find.text('Select transactions to settle'), findsOneWidget);
+    });
+
+    testWidgets('select all also takes the drafts not loaded yet', (tester) async {
+      phone(tester);
+      final s = _Server()
+        ..drafts = ['2', '3']
+        ..olderDrafts = ['1']
+        ..olderFails = true;
+      await openWith(tester, s, const Scaffold(body: DraftsPage()));
+      await tap(tester, find.text('Settle Multiple'));
+
+      await tester.tap(find.text('Select all'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text("Couldn't load all drafts. Please try again."), findsOneWidget);
+      expect(find.text('Select transactions to settle'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+
+      s.olderFails = false;
+      await tap(tester, find.text('Select all'));
+      expect(find.text('Settle Selected (3)'), findsOneWidget);
+      expect(find.text('OK'), findsNothing); // all one direction
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('cancel changes nothing', (tester) async {
       final s = await openSettled(tester);
       final requests = s.settledQueries.length;
@@ -401,7 +510,7 @@ void main() {
       phone(tester);
       final s = await open(tester, const Scaffold(body: DraftsPage()));
       await tap(tester, find.text('Settle Multiple'));
-      await tap(tester, find.text('Select All'));
+      await tap(tester, find.text('Select all'));
       expect(find.text('Settle Selected (2)'), findsOneWidget);
 
       s.drafts = ['3'];
@@ -432,16 +541,27 @@ void main() {
       }
 
       await select(find.text('Settle Multiple'), warns: false, selected: 0);
-      final all = find.text('Select All');
+      final all = find.text('Select all');
       final day = find.byType(Checkbox).last; // in the header; all four are on one day
 
-      // Both directions and nothing picked yet: nothing is selected
-      await select(all, warns: true, selected: 0);
+      // Both directions and nothing picked: says which one it takes
+      Future<void> selectAll(String direction, int selected) async {
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        expect(find.text("Selecting all $direction transactions, because debits and credits can't be settled together."),
+            findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(find.text('Settle Selected ($selected)'), findsOneWidget);
+      }
+
+      await selectAll('debit', 2); // as many of each: debits
+      await select(all, warns: false, selected: 0);
 
       await select(find.text('Shop 1'), warns: false, selected: 1);
       await select(find.text('Shop 31'), warns: true, selected: 1);
       // Adds the rest of the same direction, then clears them
-      await select(all, warns: true, selected: 2);
+      await selectAll('debit', 2);
       await select(all, warns: false, selected: 0);
 
       await select(find.text('Shop 31'), warns: false, selected: 1);
@@ -619,14 +739,39 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('the tab labels fit a narrow screen', (tester) async {
+      tester.view.physicalSize = const Size(320 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final s = _Server()..drafts = [for (var i = 1; i <= 30; i++) '$i'];
+      await s.app.refreshAll();
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: s.app,
+        child: MaterialApp(
+          theme: buildFinappTheme(),
+          home: const TransactionsScreen(initialTab: 2),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final label in ['Add Draft', 'Drafts', 'Settled']) {
+        final text = find.text(label);
+        final tab = find.ancestor(of: text, matching: find.byType(Tab));
+        expect(tester.getRect(text).right <= tester.getRect(tab).right, isTrue, reason: label);
+      }
+    });
+
     testWidgets('settled: a card expands with its details and closes again', (tester) async {
       final s = await openSettled(tester);
       s.onSettled = (_) async => ['1', '2'];
       await s.app.refreshAll();
       await tester.pumpAndSettle();
       expect(find.textContaining('UPI/'), findsNothing);
+      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      final arrow = tester.getRect(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
 
       await tap(tester, find.text('− ₹1.00'));
+      expect(tester.getRect(find.byIcon(Icons.keyboard_arrow_up_rounded)), arrow);
       expect(find.textContaining('UPI/1/'), findsOneWidget);
       expect(find.textContaining('UPI/2/'), findsNothing);
       for (final value in ['Shop 1', 'Axis', 'Monthly Regular', 'Groceries']) {
@@ -638,8 +783,10 @@ void main() {
       await tap(tester, find.text('− ₹1.00'));
       expect(find.textContaining('UPI/'), findsNothing);
 
-      // The edit icon still edits instead of expanding
-      await tap(tester, find.byIcon(Icons.edit_outlined).first);
+      // Only an open card can be edited
+      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      await tap(tester, find.text('− ₹1.00'));
+      await tap(tester, find.byIcon(Icons.edit_outlined));
       expect(find.text('Editing'), findsOneWidget);
     });
 
@@ -682,6 +829,7 @@ void main() {
 
     testWidgets('settled: only labels of a statement transaction can be edited', (tester) async {
       final s = await openSettled(tester);
+      await tap(tester, find.text('− ₹1.00'));
       await tap(tester, find.byIcon(Icons.edit_outlined));
       for (final field in ['Amount', 'Direction', 'Account']) {
         expect(find.text(field), findsNothing);
@@ -700,6 +848,7 @@ void main() {
       s.onSettled = (_) async => ['7'];
       await s.app.refreshAll();
       await tester.pumpAndSettle();
+      await tap(tester, find.text('− ₹7.00'));
       await tap(tester, find.byIcon(Icons.edit_outlined));
       for (final field in ['Amount', 'Direction', 'Account', 'Type', 'Note']) {
         expect(find.text(field), findsOneWidget);

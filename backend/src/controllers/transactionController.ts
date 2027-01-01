@@ -107,6 +107,21 @@ export async function draftSummary(
   res.json(await txQuery.getDraftSummary(req.userId));
 }
 
+export async function listDraftUploads(
+  req: AuthedRequest,
+  res: Response
+): Promise<void> {
+  res.json({ uploads: await txQuery.listDraftUploads(req.userId) });
+}
+
+export async function deleteDraftUpload(
+  req: AuthedRequest,
+  res: Response
+): Promise<void> {
+  const id = BigInt(z.string().regex(/^\d{1,19}$/).parse(req.params.id));
+  res.json({ deleted: await txService.deleteDraftUpload(req.userId, id) });
+}
+
 export async function listSettled(
   req: AuthedRequest,
   res: Response

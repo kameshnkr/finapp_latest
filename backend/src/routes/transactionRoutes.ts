@@ -22,6 +22,20 @@ transactionRouter.get(
 );
 
 transactionRouter.get(
+  "/drafts/uploads",
+  asyncHandler((req, res) =>
+    transactionController.listDraftUploads(req as AuthedRequest, res)
+  )
+);
+
+transactionRouter.delete(
+  "/drafts/uploads/:id",
+  asyncHandler((req, res) =>
+    transactionController.deleteDraftUpload(req as AuthedRequest, res)
+  )
+);
+
+transactionRouter.get(
   "/settled",
   asyncHandler((req, res) =>
     transactionController.listSettled(req as AuthedRequest, res)

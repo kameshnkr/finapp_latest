@@ -341,16 +341,57 @@ class PeriodCategoryDto {
 
 /// Every pending draft, whatever its date. Dates are YYYY-MM-DD, null without drafts.
 class DraftSummaryDto {
-  DraftSummaryDto({required this.count, this.oldestDate, this.latestDate});
+  DraftSummaryDto({
+    required this.count,
+    this.uploadedCount = 0,
+    this.oldestDate,
+    this.latestDate,
+  });
 
   final int count;
+
+  /// How many of them came from a statement.
+  final int uploadedCount;
   final String? oldestDate;
   final String? latestDate;
 
   factory DraftSummaryDto.fromJson(Map<String, dynamic> j) => DraftSummaryDto(
     count: j['count'] as int,
+    uploadedCount: j['uploadedCount'] as int? ?? 0,
     oldestDate: j['oldestDate'] as String?,
     latestDate: j['latestDate'] as String?,
+  );
+}
+
+/// The drafts left of one statement upload.
+class DraftUploadDto {
+  DraftUploadDto({
+    required this.id,
+    required this.accountId,
+    required this.count,
+    required this.fromDate,
+    required this.toDate,
+    required this.uploadedAt,
+  });
+
+  final String id;
+  final String accountId;
+  final int count;
+
+  /// YYYY-MM-DD
+  final String fromDate;
+  final String toDate;
+
+  /// ISO-8601, UTC
+  final String uploadedAt;
+
+  factory DraftUploadDto.fromJson(Map<String, dynamic> j) => DraftUploadDto(
+    id: j['id'] as String,
+    accountId: j['accountId'] as String,
+    count: j['count'] as int,
+    fromDate: j['fromDate'] as String,
+    toDate: j['toDate'] as String,
+    uploadedAt: j['uploadedAt'] as String,
   );
 }
 
