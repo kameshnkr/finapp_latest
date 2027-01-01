@@ -216,6 +216,12 @@ class _StatementUploadPageState extends State<StatementUploadPage>
           _stage = _UploadStage.failed;
           _errorMessage = job.errorMessage ?? 'Processing failed';
         });
+      } else if (job.status == 'REJECTED') {
+        _pollTimer?.cancel();
+        setState(() {
+          _stage = _UploadStage.failed;
+          _errorMessage = 'This upload was cancelled.';
+        });
       } else if (job.status == 'AWAITING_CONFIRMATION') {
         _pollTimer?.cancel();
         setState(() {

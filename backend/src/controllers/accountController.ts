@@ -2,6 +2,7 @@ import type { Response } from "express";
 import { z } from "zod";
 import type { AuthedRequest } from "../middleware/authMiddleware.js";
 import * as accountService from "../services/accountService.js";
+import * as disableService from "../services/disableService.js";
 import * as accountCreateService from "../services/accountCreateService.js";
 
 const accountTypeSchema = z.enum(["bank", "cash"]);
@@ -35,14 +36,34 @@ const reallocateSchema = z.object({
   version: z.number().int().positive(),
 });
 
+const disableSchema = z.object({ version: z.number().int().positive() });
+
 const createSchema = z.object({
   name: z.string().trim().min(1),
   accountType: accountTypeSchema.default("bank"),
 });
 
 export async function list(req: AuthedRequest, res: Response): Promise<void> {
-  const data = await accountService.listAccountsWithAllocations(req.userId);
-  res.json({ accounts: data });
+  const [accounts, disabledAccounts] = await Promise.all([
+    accountService.listAccountsWithAllocations(req.userId),
+    disableService.listDisabledAccounts(req.userId),
+  ]);
+  res.json({ accounts, disabledAccounts });
+}
+
+export async function blockers(req: AuthedRequest, res: Response): Promise<void> {
+  res.json(await disableService.getAccountBlockers(req.userId, BigInt(req.params.id)));
+}
+
+export async function disable(req: AuthedRequest, res: Response): Promise<void> {
+  const body = disableSchema.parse(req.body);
+  await disableService.disableAccount(req.userId, BigInt(req.params.id), body.version);
+  res.json({ ok: true });
+}
+
+export async function enable(req: AuthedRequest, res: Response): Promise<void> {
+  await disableService.enableAccount(req.userId, BigInt(req.params.id));
+  res.json({ ok: true });
 }
 
 export async function update(

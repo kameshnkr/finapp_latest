@@ -52,6 +52,10 @@ class AppController extends ChangeNotifier {
   UserDto? user;
   List<AccountDto> accounts = [];
   List<BudgetDto> budgets = [];
+
+  /// Not in the lists above, but old transactions still belong to them.
+  List<DisabledAccountDto> disabledAccounts = [];
+  List<DisabledBudgetDto> disabledBudgets = [];
   String? error;
   bool loading = false;
 
@@ -167,12 +171,37 @@ class AppController extends ChangeNotifier {
     showWelcome = false;
     accounts = [];
     budgets = [];
+    disabledAccounts = [];
+    disabledBudgets = [];
     draftsPage = const TxPageState();
     settledPage = const TxPageState();
     draftSummary = null;
     _setDefaultFilters();
     _reloadSeq++;
     notifyListeners();
+  }
+
+  void _setAccounts(
+      ({List<AccountDto> inUse, List<DisabledAccountDto> disabled}) loaded) {
+    accounts = loaded.inUse;
+    disabledAccounts = loaded.disabled;
+  }
+
+  void _setBudgets(
+      ({List<BudgetDto> inUse, List<DisabledBudgetDto> disabled}) loaded) {
+    budgets = loaded.inUse;
+    disabledBudgets = loaded.disabled;
+  }
+
+  /// The disabled budget or account [tx] belongs to: it can't be edited then.
+  String? disabledNameFor(TransactionDto tx) {
+    for (final b in disabledBudgets) {
+      if (b.id == tx.budgetId) return b.name;
+    }
+    for (final a in disabledAccounts) {
+      if (a.id == tx.accountId) return a.name;
+    }
+    return null;
   }
 
   /// Reloads everything. The filters in use are kept.
@@ -189,8 +218,10 @@ class AppController extends ChangeNotifier {
         _fetchSettledPage(),
         _fetchDraftSummary(),
       ]);
-      accounts = results[0] as List<AccountDto>;
-      budgets = results[1] as List<BudgetDto>;
+      _setAccounts(results[0]
+          as ({List<AccountDto> inUse, List<DisabledAccountDto> disabled}));
+      _setBudgets(results[1]
+          as ({List<BudgetDto> inUse, List<DisabledBudgetDto> disabled}));
       if (seq == _reloadSeq) {
         draftsPage = results[2] as TxPageState;
         settledPage = results[3] as TxPageState;
@@ -424,8 +455,8 @@ class AppController extends ChangeNotifier {
     await _api.resetBudget(budgetId, startDate: startDate);
     // Quiet refresh — don't toggle loading flag to avoid global loading bars
     try {
-      accounts = await _api.fetchAccounts();
-      budgets  = await _api.fetchBudgets();
+      _setAccounts(await _api.fetchAccounts());
+      _setBudgets(await _api.fetchBudgets());
       notifyListeners();
     } catch (_) {}
   }
@@ -434,8 +465,8 @@ class AppController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      accounts = await _api.fetchAccounts();
-      budgets = await _api.fetchBudgets();
+      _setAccounts(await _api.fetchAccounts());
+      _setBudgets(await _api.fetchBudgets());
     } finally {
       loading = false;
       notifyListeners();

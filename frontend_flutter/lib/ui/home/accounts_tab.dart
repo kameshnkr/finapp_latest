@@ -10,6 +10,7 @@ import '../../utils/amount_formatter.dart';
 import 'account_edit_sheet.dart';
 import 'budget_accounts_sheet.dart';
 import 'budget_editor_sheet.dart';
+import 'disabled_section.dart';
 import 'move_funds_screen.dart';
 
 class AccountsTab extends StatefulWidget {
@@ -68,7 +69,8 @@ class _AccountsTabState extends State<AccountsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = context.watch<AppController>().accounts;
+    final app = context.watch<AppController>();
+    final accounts = app.accounts;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -93,7 +95,7 @@ class _AccountsTabState extends State<AccountsTab> {
         Expanded(
           child: accounts.isEmpty
               ? Center(
-                  child: context.watch<AppController>().loading
+                  child: app.loading
                       ? const CircularProgressIndicator()
                       : const Text('No accounts yet.',
                           style: TextStyle(color: Colors.grey)),
@@ -111,6 +113,19 @@ class _AccountsTabState extends State<AccountsTab> {
                           account: a,
                           highlighted: a.id == _highlightedId,
                         ),
+                      DisabledSection(
+                        title: 'Disabled accounts',
+                        items: [
+                          for (final a in app.disabledAccounts)
+                            (
+                              id: a.id,
+                              name: a.name,
+                              amount: exactRupees(toPaise(a.totalBalance)),
+                            ),
+                        ],
+                        filterFor: (id) => TransactionFilter(accountIds: {id}),
+                        onEnable: app.api.enableAccount,
+                      ),
                     ],
                   ),
                 ),

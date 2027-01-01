@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_theme.dart';
-import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../investments/investments_section.dart';
 import '../transactions/transaction_flow_screens.dart';
@@ -461,25 +460,6 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
     const titles = ['', 'Reports', 'Profile'];
     return AppBar(title: Text(titles[_navIndex]));
   }
-}
-
-/// Drafts normally opens on the last 12 months. Returns wider dates when some
-/// draft falls outside them, so every counted draft can be found in the list.
-@visibleForTesting
-FilterSelection? filtersToShowAllDrafts(DraftSummaryDto? summary) {
-  final oldest = DateTime.tryParse(summary?.oldestDate ?? '');
-  final latest = DateTime.tryParse(summary?.latestDate ?? '');
-  if (oldest == null || latest == null) return null;
-  final today = DateUtils.dateOnly(DateTime.now());
-  final defaultStart = DateTime(today.year, today.month, today.day - 365);
-  if (!oldest.isBefore(defaultStart) && !latest.isAfter(today)) return null;
-  return (
-    range: DateTimeRange(
-      start: oldest.isBefore(defaultStart) ? oldest : defaultStart,
-      end: latest.isAfter(today) ? latest : today,
-    ),
-    filter: const TransactionFilter(),
-  );
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

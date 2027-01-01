@@ -10,6 +10,7 @@ import '../../utils/amount_formatter.dart';
 import 'budget_accounts_sheet.dart';
 import 'budget_detail_screen.dart';
 import 'budget_editor_sheet.dart';
+import 'disabled_section.dart';
 
 class BudgetTab extends StatefulWidget {
   const BudgetTab({
@@ -155,6 +156,15 @@ class _BudgetTabState extends State<BudgetTab> {
                           onOpenAccounts: () => _openAccounts(b.id, b.name),
                           onShowAccounts: widget.onShowAccounts,
                         ),
+                      DisabledSection(
+                        title: 'Disabled budgets',
+                        items: [
+                          for (final b in app.disabledBudgets)
+                            (id: b.id, name: b.name, amount: null),
+                        ],
+                        filterFor: (id) => TransactionFilter(budgetId: id),
+                        onEnable: app.api.enableBudget,
+                      ),
                     ],
                   ),
                 ),

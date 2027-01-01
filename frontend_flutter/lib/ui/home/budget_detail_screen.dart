@@ -11,6 +11,7 @@ import '../../utils/names.dart';
 import 'budget_accounts_sheet.dart';
 import 'budget_stats.dart';
 import 'category_transactions.dart';
+import 'disable_sheets.dart';
 import 'new_period_dialog.dart';
 import 'previous_periods_sheet.dart';
 import 'reallocate_budget_sheet.dart';
@@ -19,7 +20,7 @@ import 'reallocate_budget_sheet.dart';
 /// to show its button again.
 const _reallocateEnabled = false;
 
-class BudgetDetailScreen extends StatelessWidget {
+class BudgetDetailScreen extends StatefulWidget {
   const BudgetDetailScreen({
     super.key,
     required this.budgetId,
@@ -31,17 +32,25 @@ class BudgetDetailScreen extends StatelessWidget {
   /// Opens the Accounts tab, once this screen is closed.
   final VoidCallback onShowAccounts;
 
+  @override
+  State<BudgetDetailScreen> createState() => _BudgetDetailScreenState();
+}
+
+class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
+  /// Still shown while this closes, once the budget is disabled.
+  BudgetDto? _last;
+
   BudgetDto? _find(List<BudgetDto> budgets) {
     for (final b in budgets) {
-      if (b.id == budgetId) return b;
+      if (b.id == widget.budgetId) return b;
     }
-    return null;
+    return _last;
   }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
-    final b = _find(app.budgets);
+    final b = _last = _find(app.budgets);
     if (b == null) {
       return const Scaffold(body: Center(child: Text('Budget not found')));
     }
@@ -100,7 +109,7 @@ class BudgetDetailScreen extends StatelessWidget {
               name: b.name,
               onShowAccounts: () {
                 Navigator.of(context).pop();
-                onShowAccounts();
+                widget.onShowAccounts();
               },
             ),
           ),
@@ -169,13 +178,16 @@ class BudgetDetailScreen extends StatelessWidget {
     );
   }
 
-  void _showEditSheet(BuildContext context, BudgetDto budget) {
-    showModalBottomSheet<void>(
+  Future<void> _showEditSheet(BuildContext context, BudgetDto budget) async {
+    final disable = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _BudgetEditSheet(budget: budget),
     );
+    if (disable != true || !context.mounted) return;
+    final disabled = await showDisableBudgetSheet(context, budget.id);
+    if (disabled && context.mounted) Navigator.of(context).pop();
   }
 
   void _showAddCategorySheet(BuildContext context, String budgetId) {
@@ -1160,6 +1172,7 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final app = context.read<AppController>();
     // An older name stays as it is until it is changed
     final hint = _saving || _name.text.trim() == widget.budget.name
         ? noNameHint
@@ -1167,9 +1180,10 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
             _name.text,
             name: formatBudgetName(_name.text),
             taken: [
-              for (final b in context.read<AppController>().budgets)
+              for (final b in app.budgets)
                 if (b.id != widget.budget.id) b.name,
             ],
+            disabled: app.disabledBudgets.map((b) => b.name),
           );
 
     return Padding(
@@ -1231,6 +1245,12 @@ class _BudgetEditSheetState extends State<_BudgetEditSheet> {
           FilledButton(
             onPressed: _saving || hint.error != null ? null : _save,
             child: const Text('Save Changes'),
+          ),
+          const SizedBox(height: 4),
+          DisableButton(
+            what: 'budget',
+            onlyOne: app.budgets.length <= 1,
+            onPressed: _saving ? null : () => Navigator.of(context).pop(true),
           ),
         ],
       ),

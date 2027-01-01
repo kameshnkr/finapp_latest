@@ -12,6 +12,8 @@ export type BudgetRow = {
   reset_schedule: ResetSchedule | null;
   category_order: unknown;
   template: BudgetTemplate | null;
+  /** null while in use. */
+  disabled_at: Date | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -20,7 +22,7 @@ export type BudgetRow = {
 const BUDGET_COLS = `
   id, user_id, name,
   reset_type, reset_schedule,
-  category_order, template, version, created_at, updated_at`;
+  category_order, template, disabled_at, version, created_at, updated_at`;
 
 export async function countBudgetsForUser(db: Db, userId: bigint): Promise<number> {
   const r = await db.query<{ c: string }>(
@@ -30,6 +32,7 @@ export async function countBudgetsForUser(db: Db, userId: bigint): Promise<numbe
   return Number(r.rows[0]?.c ?? 0);
 }
 
+/** Disabled ones too. */
 export async function listBudgets(db: Db, userId: bigint): Promise<BudgetRow[]> {
   const r = await db.query<BudgetRow>(
     `SELECT ${BUDGET_COLS} FROM budgets WHERE user_id = $1 ORDER BY created_at ASC, id ASC`,
@@ -38,19 +41,19 @@ export async function listBudgets(db: Db, userId: bigint): Promise<BudgetRow[]> 
   return r.rows;
 }
 
-/** Whether another budget than [exceptId] has this name, ignoring case. */
-export async function budgetNameExists(
+/** The budget other than [exceptId] with this name, ignoring case. Disabled ones too. */
+export async function findBudgetByName(
   db: Db,
   userId: bigint,
   name: string,
   exceptId: bigint | null = null
-): Promise<boolean> {
-  const r = await db.query(
-    `SELECT 1 FROM budgets
+): Promise<Pick<BudgetRow, "name" | "disabled_at"> | null> {
+  const r = await db.query<Pick<BudgetRow, "name" | "disabled_at">>(
+    `SELECT name, disabled_at FROM budgets
      WHERE user_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3::bigint LIMIT 1`,
     [userId, name, exceptId]
   );
-  return (r.rowCount ?? 0) > 0;
+  return r.rows[0] ?? null;
 }
 
 export async function getBudgetForUser(
@@ -128,6 +131,19 @@ export async function updateBudgetMeta(
     ]
   );
   return r.rows[0] ?? null;
+}
+
+export async function setBudgetDisabled(
+  db: Db,
+  budgetId: bigint,
+  disabled: boolean
+): Promise<void> {
+  await db.query(
+    `UPDATE budgets
+     SET disabled_at = CASE WHEN $2 THEN now() END, version = version + 1, updated_at = now()
+     WHERE id = $1`,
+    [budgetId, disabled]
+  );
 }
 
 export async function updateCategoryOrder(

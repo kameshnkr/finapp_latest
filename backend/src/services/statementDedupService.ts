@@ -1,10 +1,12 @@
 import { createHash } from "crypto";
 import type { Pool, PoolClient } from "pg";
+import * as accountRepo from "../repositories/accountRepository.js";
 import * as txRepo from "../repositories/transactionRepository.js";
 import type {
   LegacyFingerprintUpgrade,
   StatementDraftItem,
 } from "../repositories/transactionRepository.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 
 type Db = Pool | PoolClient;
 
@@ -124,7 +126,10 @@ async function matchLegacyRows(
   });
 }
 
-/** Call inside a DB transaction. Returns the number of drafts inserted. */
+/**
+ * Call inside a DB transaction. Returns the number of drafts inserted. Holds the
+ * account, so it can't be disabled while drafts are being added to it.
+ */
 export async function saveStatementRows(
   client: PoolClient,
   userId: bigint,
@@ -132,6 +137,9 @@ export async function saveStatementRows(
   newItems: StatementDraftItem[],
   legacyUpgrades: LegacyFingerprintUpgrade[]
 ): Promise<number> {
+  const account = await accountRepo.lockAccountForUser(client, userId, accountId);
+  if (!account) throw new HttpError(404, "Account not found");
+  assertEnabled(account);
   await txRepo.upgradeLegacyFingerprints(client, userId, legacyUpgrades, FINGERPRINT_PREFIX);
   return txRepo.insertStatementDrafts(client, userId, accountId, newItems);
 }

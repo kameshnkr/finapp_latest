@@ -10,6 +10,7 @@ import 'package:finapp/ui/home/home_issues_bar.dart';
 import 'package:finapp/ui/home/home_screen.dart';
 import 'package:finapp/ui/transactions/add_draft_page.dart';
 import 'package:finapp/ui/transactions/transaction_flow_screens.dart';
+import 'package:finapp/ui/widgets/date_filter_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';

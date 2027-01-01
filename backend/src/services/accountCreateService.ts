@@ -4,7 +4,7 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import * as allocationRepo from "../repositories/allocationRepository.js";
 import type { AccountType } from "../types/domain.js";
 import { formatAccountName } from "../utils/names.js";
-import { HttpError } from "../utils/errors.js";
+import { assertNameFree } from "../utils/errors.js";
 
 export async function createAccount(
   userId: bigint,
@@ -15,9 +15,7 @@ export async function createAccount(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    if (await accountRepo.accountNameExists(client, userId, name)) {
-      throw new HttpError(409, `You already have ${name}`);
-    }
+    assertNameFree(await accountRepo.findAccountByName(client, userId, name));
     const acc = await accountRepo.insertAccount(client, userId, name, "0", accountType);
     const budgets = await budgetRepo.listBudgets(client, userId);
     for (const b of budgets) {

@@ -21,7 +21,7 @@ import {
 } from "../services/statementDedupService.js";
 import { processStatement } from "../services/statementProcessingService.js";
 import { resolvePdfAccess } from "../services/statementPdfAccessService.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, HttpError } from "../utils/errors.js";
 
 const uploadBodySchema = z.object({
   accountId: z.string().min(1),
@@ -51,6 +51,7 @@ export async function uploadStatement(
     // Verify the account belongs to the user
     const account = await accountRepo.getAccountForUser(pool, req.userId, accountId);
     if (!account) throw new HttpError(404, "Account not found");
+    assertEnabled(account);
     assertTakesStatements(account);
 
     const isLatestStatement =
@@ -191,7 +192,9 @@ export async function confirmStatement(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await jobRepo.updateJobStatus(client, body.job_id, "SAVING", "Saving drafts...");
+    if (!(await jobRepo.updateJobStatus(client, body.job_id, "SAVING", "Saving drafts..."))) {
+      throw new HttpError(409, "This upload was already finished or cancelled");
+    }
 
     // Re-check fingerprints in case a concurrent upload already inserted some
     const allFingerprints = pendingTransactions.map((i) => i.fingerprint);
@@ -296,11 +299,10 @@ export async function rejectStatement(
   const body = rejectBodySchema.parse(req.body);
   const job = await jobRepo.getJob(pool, body.job_id, req.userId);
   if (!job) throw new HttpError(404, "Job not found");
-  if (job.status !== "AWAITING_CONFIRMATION") {
-    throw new HttpError(409, `Job is not awaiting confirmation (status: ${job.status})`);
+  // Also while it is being read: that stops at its next step
+  if (!(await jobRepo.rejectJob(pool, body.job_id))) {
+    throw new HttpError(409, "This upload was already finished or cancelled");
   }
-
-  await jobRepo.rejectJob(pool, body.job_id);
   console.log(`[statement][job:${body.job_id}] 🚫 Rejected — all pending transactions discarded`);
   res.json({ status: "REJECTED" });
 }

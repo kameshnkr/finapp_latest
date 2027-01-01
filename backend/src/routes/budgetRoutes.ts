@@ -62,3 +62,17 @@ budgetRouter.delete(
     budgetController.deleteCategory(req as AuthedRequest, res)
   )
 );
+
+budgetRouter.post(
+  "/:id/disable",
+  asyncHandler((req, res) =>
+    budgetController.disable(req as AuthedRequest, res)
+  )
+);
+
+budgetRouter.post(
+  "/:id/enable",
+  asyncHandler((req, res) =>
+    budgetController.enable(req as AuthedRequest, res)
+  )
+);

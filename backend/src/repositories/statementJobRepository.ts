@@ -15,6 +15,9 @@ export type StatementJobRow = {
 
 type Db = Pool | PoolClient;
 
+/** Not finished, failed or cancelled yet. */
+const UNFINISHED = `status IN ('UPLOADING', 'PROCESSING', 'VALIDATING', 'SAVING', 'AWAITING_CONFIRMATION')`;
+
 export async function createJob(
   db: Db,
   id: string,
@@ -30,75 +33,84 @@ export async function createJob(
   return r.rows[0]!;
 }
 
+/**
+ * This and the ones below only change an unfinished job, and return whether they
+ * did: the user can cancel it at any moment.
+ */
 export async function updateJobStatus(
   db: Db,
   id: string,
   status: JobStatus,
   stageMessage: string
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const r = await db.query(
     `UPDATE statement_jobs
      SET status = $2, stage_message = $3, updated_at = now()
-     WHERE id = $1`,
+     WHERE id = $1 AND ${UNFINISHED}`,
     [id, status, stageMessage]
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function completeJob(
   db: Db,
   id: string,
   result: Record<string, unknown>
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const r = await db.query(
     `UPDATE statement_jobs
      SET status = 'COMPLETED', result = $2, stage_message = 'Done', updated_at = now()
-     WHERE id = $1`,
+     WHERE id = $1 AND ${UNFINISHED}`,
     [id, JSON.stringify(result)]
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function failJob(
   db: Db,
   id: string,
   errorMessage: string
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const r = await db.query(
     `UPDATE statement_jobs
      SET status = 'FAILED', error_message = $2, stage_message = 'Processing failed', updated_at = now()
-     WHERE id = $1`,
+     WHERE id = $1 AND ${UNFINISHED}`,
     [id, errorMessage]
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function setAwaitingConfirmation(
   db: Db,
   id: string,
   payload: Record<string, unknown>
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const r = await db.query(
     `UPDATE statement_jobs
      SET status = 'AWAITING_CONFIRMATION',
          result = $2,
          stage_message = 'Awaiting your confirmation',
          updated_at = now()
-     WHERE id = $1`,
+     WHERE id = $1 AND ${UNFINISHED}`,
     [id, JSON.stringify(payload)]
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function rejectJob(
   db: Db,
   id: string
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const r = await db.query(
     `UPDATE statement_jobs
      SET status = 'REJECTED',
          result = NULL,
          stage_message = 'Import cancelled',
          updated_at = now()
-     WHERE id = $1`,
+     WHERE id = $1 AND ${UNFINISHED}`,
     [id]
   );
+  return (r.rowCount ?? 0) > 0;
 }
 
 export async function getJob(
@@ -111,4 +123,18 @@ export async function getJob(
     [id, userId]
   );
   return r.rows[0] ?? null;
+}
+
+/** The uploads of an account that could still add drafts, newest first. */
+export async function listUnfinishedJobs(
+  db: Db,
+  accountId: bigint
+): Promise<Pick<StatementJobRow, "id" | "status" | "created_at">[]> {
+  const r = await db.query<Pick<StatementJobRow, "id" | "status" | "created_at">>(
+    `SELECT id, status, created_at FROM statement_jobs
+     WHERE account_id = $1 AND ${UNFINISHED}
+     ORDER BY created_at DESC`,
+    [accountId]
+  );
+  return r.rows;
 }

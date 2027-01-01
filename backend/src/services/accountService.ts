@@ -5,20 +5,21 @@ import * as budgetRepo from "../repositories/budgetRepository.js";
 import type { AccountRow } from "../repositories/accountRepository.js";
 import type { AccountType } from "../types/domain.js";
 import { formatAccountName } from "../utils/names.js";
-import { HttpError } from "../utils/errors.js";
+import { assertEnabled, assertNameFree, HttpError } from "../utils/errors.js";
 
 export async function listAccountsWithAllocations(userId: bigint) {
-  const accounts = await accountRepo.listAccounts(pool, userId);
+  const accounts = (await accountRepo.listAccounts(pool, userId)).filter((a) => !a.disabled_at);
   const ids = accounts.map((a) => a.id);
   const allocs = await allocationRepo.listAllocationsForAccounts(pool, ids);
-  const budgets = await budgetRepo.listBudgets(pool, userId);
+  const budgets = (await budgetRepo.listBudgets(pool, userId)).filter((b) => !b.disabled_at);
   const lastStatementDates = await accountRepo.lastStatementDates(pool, userId);
   const budgetName = new Map(budgets.map((b) => [b.id.toString(), b.name]));
   return accounts.map((a) => ({
     ...serializeAccount(a),
     lastStatementDate: lastStatementDates.get(a.id.toString()) ?? null,
     allocations: allocs
-      .filter((x) => x.account_id === a.id)
+      // A disabled budget has nothing in any account
+      .filter((x) => x.account_id === a.id && budgetName.has(x.budget_id.toString()))
       .map((x) => ({
         budgetId: x.budget_id.toString(),
         budgetName: budgetName.get(x.budget_id.toString()) ?? "",
@@ -56,13 +57,16 @@ export async function reallocateAllocation(
   try {
     await client.query("BEGIN");
 
-    const acc = await accountRepo.getAccountForUser(client, userId, accountId);
+    // Held, so none of its budgets can be disabled meanwhile
+    const acc = await accountRepo.lockAccountForUser(client, userId, accountId);
     if (!acc) throw new HttpError(404, "Account not found");
+    assertEnabled(acc);
     if (acc.version !== body.version) throw new HttpError(409, "Version conflict");
 
     if (body.targetBudgetId !== null) {
       const targetBudget = await budgetRepo.getBudgetForUser(client, userId, body.targetBudgetId);
       if (!targetBudget) throw new HttpError(404, "Target budget not found");
+      assertEnabled(targetBudget);
     }
 
     const allAllocs = await allocationRepo.listAllocationsForAccounts(client, [accountId]);
@@ -115,6 +119,7 @@ export async function reallocateAllocation(
         }
         const srcBudget = await budgetRepo.getBudgetForUser(client, userId, src.budgetId);
         if (!srcBudget) throw new HttpError(404, `Source budget not found`);
+        assertEnabled(srcBudget);
         const deduct = parseFloat(src.deductAmount);
         if (deduct < 0) {
           throw new HttpError(400, "Source deduction amount cannot be negative");
@@ -146,6 +151,7 @@ export async function reallocateAllocation(
         }
         const dstBudget = await budgetRepo.getBudgetForUser(client, userId, dst.budgetId);
         if (!dstBudget) throw new HttpError(404, `Destination budget not found`);
+        assertEnabled(dstBudget);
         const addAmt = parseFloat(dst.deductAmount);
         if (addAmt < 0) {
           throw new HttpError(400, "Destination add amount cannot be negative");
@@ -198,14 +204,13 @@ export async function updateAccount(
 ) {
   const acc = await accountRepo.getAccountForUser(pool, userId, accountId);
   if (!acc) throw new HttpError(404, "Account not found");
+  assertEnabled(acc);
   // Only a new name is formatted: older ones stay until they are changed
   const renamed = body.name !== acc.name;
   const name = renamed
     ? formatAccountName(body.name, body.accountType ?? acc.account_type)
     : acc.name;
-  if (renamed && (await accountRepo.accountNameExists(pool, userId, name, accountId))) {
-    throw new HttpError(409, `You already have ${name}`);
-  }
+  if (renamed) assertNameFree(await accountRepo.findAccountByName(pool, userId, name, accountId));
   const updated = await accountRepo.updateAccountDetails(
     pool, userId, accountId, name, body.accountType ?? null, body.version
   );
