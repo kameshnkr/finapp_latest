@@ -5,8 +5,10 @@
  *   npm run test:statements
  */
 
+import { parseForcedLlmAccounts, parseIdList } from "../config/statementParserConfig.js";
 import { assignFingerprints } from "../services/statementDedupService.js";
-import { parseAxisBankPage } from "../services/parsers/axisBankParser.js";
+import { isAxisBankPage, parseAxisBankPage } from "../services/parsers/axisBankParser.js";
+import { runStaticParsers, STATEMENT_PARSERS } from "../services/parsers/index.js";
 import {
   pagesToRetry,
   parseMoney,
@@ -143,6 +145,68 @@ console.log("\n── Axis parser through the same checks ──────\n")
 
   const footer = parseAxisBankPage("01-11-2026\nUPI/P2M/1/CAFE\n/UPI/YES BANK 100.00 900.00 001\nAXIS BANK\nPage 1 of 3\n\n-- 1 of 1 --");
   check("page footer doesn't swallow the last row", footer.transactions.map((t) => [t.description, t.balance]), [["UPI/P2M/1/CAFE /UPI/YES BANK", 900]]);
+}
+
+// Made-up rows in the layout of a real HDFC statement.
+const HDFC_COLUMNS = "Date Narration Chq./Ref.No. Value Dt Withdrawal Amt. Deposit Amt. Closing Balance";
+const HDFC_FOOTER = "Page No .: 1\nMR TEST USER\nStatement of account\tFrom : 01/11/2026 To : 30/11/2026\nHDFC BANK LIMITED\n*Closing balance includes funds earmarked for hold";
+const hdfcPages = (closing = "1,390.00") => [
+  [
+    HDFC_COLUMNS,
+    "01/11/26 ME DC SI 400000XXXXXX1234 NIMBUS, AI POW 0000000000001111 01/11/26 100.00 900.00",
+    "ERED IDE",
+    "02/11/26 UPI-CAFE ONE-CAFE@OKAXIS-UTIB0000001-123 0000123456789012 02/11/26 10.00 890.00",
+    "456789012-AXIS BANK",
+    HDFC_FOOTER,
+  ].join("\n"),
+  [
+    "03/11/26 NEFT CR-ABCD0000001-ACME CORP-TEST USER 0000000000002222 03/11/26 600.00 1,490.00",
+    "04/11/26 POS 400000XXXXXX1234 123456 04NOV26 19:4 0000000000003333 04/11/26 100.00 1,390.00",
+    "3:37 CITY STORE",
+    "STATEMENT SUMMARY :-",
+    "Opening Balance Dr Count Cr Count Debits Credits Closing Bal",
+    `1,000.00 3 1 210.00 600.00 ${closing}`,
+    "Generated On: 01-DEC-2026 10:00",
+    HDFC_FOOTER,
+  ].join("\n"),
+];
+const axisPages = [
+  "AXIS BANK\nOPENING BALANCE 1,000.00\n01-11-2026 NEFT/1/SALARY/HDFC BANK LTD 500.00 1,500.00 001\nCLOSING BALANCE 1,500.00",
+];
+
+console.log("\n── HDFC parser ──────────────────────────────\n");
+{
+  const { parserId, pages } = runStaticParsers(hdfcPages());
+  const result = verifyStatement(pages.filter((p) => p !== null));
+  check("read and verified", [parserId, result.status], ["hdfc_statement_parser_v1", "VERIFIED"]);
+  check("dates", result.rows.map((r) => r.date), ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"]);
+  check("types, also at the top of a page", result.rows.map((r) => r.type), ["DEBIT", "DEBIT", "CREDIT", "DEBIT"]);
+  check("names", result.rows.map((r) => r.description_human_readable), ["Nimbus, Ai Powered Ide", "Cafe One", "Acme Corp", "City Store"]);
+  check("wrapped narration is joined, footer left out", result.rows[1]?.description, "UPI-CAFE ONE-CAFE@OKAXIS-UTIB0000001-123456789012-AXIS BANK 0000123456789012");
+  check("wrong totals: not used", runStaticParsers(hdfcPages("1,300.00")).parserId, null);
+  check("missing row: not used", runStaticParsers(hdfcPages().map((p) => p.replace(/^02\/11.*\n.*\n/m, ""))).parserId, null);
+  check("no summary: not used", runStaticParsers(hdfcPages().slice(0, 1)).parserId, null);
+}
+
+console.log("\n── Choosing a parser ────────────────────────\n");
+{
+  check("ids are unique", new Set(STATEMENT_PARSERS.map((p) => p.id)).size, STATEMENT_PARSERS.length);
+  check("HDFC statement mentioning Axis also looks like Axis", isAxisBankPage(hdfcPages()[0]!), true);
+  check("...but is read as HDFC (see above); Axis mentioning HDFC is Axis", runStaticParsers(axisPages).parserId, "axis_statement_parser_v1");
+  check("unknown bank goes to the LLM", runStaticParsers(["SOME BANK\n01/11/26 X 1.00 2.00", "page 2"]), { parserId: null, pages: [null, null] });
+  check("Axis page that wasn't understood goes to the LLM", runStaticParsers([...axisPages, "02-11-2026 something new"]).pages.map((p) => p === null), [false, true]);
+  check("Axis statement without transactions", runStaticParsers(["AXIS BANK\nOPENING BALANCE 5.00\nCLOSING BALANCE 5.00"]).parserId, "axis_statement_parser_v1");
+  check("disabled parser is skipped", runStaticParsers(hdfcPages(), ["hdfc_statement_parser_v1"]).parserId, null);
+  check("...and the others still work", runStaticParsers(axisPages, ["hdfc_statement_parser_v1"]).parserId, "axis_statement_parser_v1");
+}
+
+console.log("\n── Parser settings ──────────────────────────\n");
+{
+  const entries = (raw: string | undefined) => [...parseForcedLlmAccounts(raw)].map(([user, ids]) => [user, [...ids]]);
+  check("forced LLM accounts keep long ids exact", entries('{"1774781766102307688":["1774781766423415119","1774781766357161309"]}'), [["1774781766102307688", ["1774781766423415119", "1774781766357161309"]]]);
+  check("empty or missing: none", [entries(""), entries(undefined)], [[], []]);
+  check("mistakes are ignored", ['{"1":["2"', '{"1":[2]}', '["1"]', "null"].map(entries), [[], [], [], []]);
+  check("disabled ids", [parseIdList(" a, b,"), parseIdList(undefined)], [["a", "b"], []]);
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);

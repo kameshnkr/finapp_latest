@@ -20,7 +20,13 @@ import {
   type ExtractedTransaction,
   type PageExtraction,
 } from "./statementVerification.js";
-import { parseAxisBankPage, isAxisBankPage } from "./parsers/axisBankParser.js";
+import { runStaticParsers, STATEMENT_PARSERS } from "./parsers/index.js";
+
+for (const id of env.disabledStaticParserIds) {
+  if (!STATEMENT_PARSERS.some((p) => p.id === id)) {
+    console.warn(`[config] DISABLE_STATIC_PARSER_IDS: there is no parser "${id}"`);
+  }
+}
 
 // ── Per-page extraction prompt ────────────────────────────────────────────────
 
@@ -285,37 +291,23 @@ export async function processStatement(
       }
     });
 
-    // ── Step 3: Custom parser first, LLM fallback for unresolved pages ───────
+    // ── Step 3: Static parsers first, LLM fallback for unresolved pages ──────
     const pageResults: PageExtraction[] = new Array(totalPages);
     const llmNeeded: number[] = [];  // 1-indexed page numbers that need LLM
 
-    // Detect bank format on the full concatenated text (first page usually has the header)
-    const isAxisBank = isAxisBankPage(pageTexts[0] ?? "");
-    console.log(`[statement][job:${jobId}] Bank detection: ${isAxisBank ? "Axis Bank → custom parser" : "unknown → LLM only"}`);
-
-    // 3a: Try custom parser for each page (only if bank detected)
-    for (let i = 0; i < totalPages; i++) {
-      const pageNum = i + 1;
-      if (!isAxisBank) {
-        llmNeeded.push(pageNum);
-        continue;
-      }
-      try {
-        const result = parseAxisBankPage(pageTexts[i]);
-        const hasDatePatterns = /\d{2}-\d{2}-\d{4}/.test(pageTexts[i]);
-        if (result.transactions.length > 0 || !hasDatePatterns) {
-          console.log(
-            `[statement][job:${jobId}] Page ${pageNum} [custom]: opening=${result.opening_balance}, closing=${result.closing_balance}, txns=${result.transactions.length}`
-          );
-          pageResults[i] = result;
-        } else {
-          console.warn(`[statement][job:${jobId}] Page ${pageNum} [custom]: 0 txns but date patterns found — falling back to LLM`);
-          llmNeeded.push(pageNum);
-        }
-      } catch (err) {
-        console.warn(`[statement][job:${jobId}] Page ${pageNum} [custom]: error — falling back to LLM: ${err}`);
-        llmNeeded.push(pageNum);
-      }
+    // 3a: Try the static parsers, whatever the account is called
+    if (env.forcedLlmAccounts.get(String(userId))?.has(String(accountId))) {
+      console.log(`[statement][job:${jobId}] LLM forced for account ${accountId} (FORCED_LLM_STATEMENT_PARSER_ACCOUNTS)`);
+      pageTexts.forEach((_, i) => llmNeeded.push(i + 1));
+    } else {
+      const { parserId, pages } = runStaticParsers(pageTexts, env.disabledStaticParserIds, (message) =>
+        console.log(`[statement][job:${jobId}] ${message}`)
+      );
+      if (!parserId) console.log(`[statement][job:${jobId}] No static parser could read it → LLM only`);
+      pages.forEach((page, i) => {
+        if (page) pageResults[i] = page;
+        else llmNeeded.push(i + 1);
+      });
     }
 
     // 3b: LLM for remaining pages (batched, max 3 parallel)
@@ -342,7 +334,7 @@ export async function processStatement(
         });
       }
     } else {
-      console.log(`[statement][job:${jobId}] All pages parsed by custom parser — LLM not needed`);
+      console.log(`[statement][job:${jobId}] All pages read by a static parser — LLM not needed`);
       await progress("PROCESSING", `Extracting transactions... (page ${totalPages} of ${totalPages})`);
     }
 
