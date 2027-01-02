@@ -21,6 +21,7 @@ void showNewPeriodDialog(BuildContext context, BudgetDto budget) {
   }
   showDialog<void>(
     context: context,
+    routeSettings: const RouteSettings(name: 'New Period'),
     builder: (_) => _NewPeriodDialog(
       budgetId: budget.id,
       today: today,
@@ -53,6 +54,7 @@ class _NewPeriodDialogState extends State<_NewPeriodDialog> {
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
+      routeSettings: const RouteSettings(name: 'Choose Date'),
       initialDate: _start,
       firstDate: widget.firstDate,
       lastDate: widget.today,

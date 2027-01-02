@@ -204,6 +204,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
   Future<void> _onSkipReconciliation() async {
     final skip = await showDialog<bool>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Skip Reconciliation'),
       builder: (_) => const _SkipReconciliationDialog(),
     );
     if (skip == null || !mounted) return;

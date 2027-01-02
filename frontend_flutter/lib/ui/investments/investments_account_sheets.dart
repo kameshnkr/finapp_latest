@@ -10,6 +10,7 @@ import '../../state/investments_controller.dart';
 Future<void> showCreateInvestmentsAccountSheet(BuildContext context) =>
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'New Investments Account'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => const _InvestmentsAccountSheet(),
@@ -25,6 +26,7 @@ Future<void> showRenameInvestmentsAccountSheet(
 }) =>
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Rename Investments Account'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _InvestmentsAccountSheet(

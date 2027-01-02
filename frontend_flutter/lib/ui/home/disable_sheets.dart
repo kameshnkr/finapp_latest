@@ -16,15 +16,17 @@ import 'move_funds_screen.dart';
 
 /// Completes with true once the budget is disabled.
 Future<bool> showDisableBudgetSheet(BuildContext context, String budgetId) =>
-    _show(context, _DisableBudgetSheet(budgetId: budgetId));
+    _show(context, 'Disable Budget', _DisableBudgetSheet(budgetId: budgetId));
 
 /// Completes with true once the account is disabled.
 Future<bool> showDisableAccountSheet(BuildContext context, String accountId) =>
-    _show(context, _DisableAccountSheet(accountId: accountId));
+    _show(
+        context, 'Disable Account', _DisableAccountSheet(accountId: accountId));
 
-Future<bool> _show(BuildContext context, Widget sheet) async =>
+Future<bool> _show(BuildContext context, String name, Widget sheet) async =>
     await showModalBottomSheet<bool>(
       context: context,
+      routeSettings: RouteSettings(name: name),
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => sheet,

@@ -11,6 +11,7 @@ import 'pot_icons.dart';
 /// showCreateInvestmentsAccountSheet's structure otherwise.
 Future<void> showCreateInvestmentsPotSheet(BuildContext context) => showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'New Pot'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => const _InvestmentsPotSheet(),
@@ -26,6 +27,7 @@ Future<void> showEditInvestmentsPotSheet(
 }) =>
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Edit Pot'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _InvestmentsPotSheet(

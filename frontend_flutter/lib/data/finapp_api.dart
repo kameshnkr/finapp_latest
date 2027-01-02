@@ -24,6 +24,11 @@ class FinappApi {
     await _client.postEmpty('/api/auth/logout');
   }
 
+  Future<String> fetchUserId() async {
+    final j = await _client.getJson('/api/auth/me') as Map<String, dynamic>;
+    return j['id'] as String;
+  }
+
   Future<({List<AccountDto> inUse, List<DisabledAccountDto> disabled})>
       fetchAccounts() async {
     final j = await _client.getJson('/api/accounts/') as Map<String, dynamic>;

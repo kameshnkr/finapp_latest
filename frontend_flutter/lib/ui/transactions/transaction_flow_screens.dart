@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../state/app_controller.dart';
 import '../../state/statement_upload.dart';
 import '../widgets/date_filter_bar.dart';
@@ -160,19 +161,23 @@ class _TransactionsScreenState extends State<TransactionsScreen>
         ),
       ),
       body: SafeArea(
-        child: TabBarView(
-          controller: _tabCtrl,
-          children: [
-            _AddDraftContent(
-              initialAccountId: _draftAccountId,
-              open: _tab == 0,
-            ),
-            DraftsPage(
-              onAddDrafts: () => _tabCtrl.animateTo(0),
-              onViewSettled: () => _tabCtrl.animateTo(2),
-            ),
-            SettledPage(initialFilters: _settledFilters),
-          ],
+        child: ScreenView(
+          // Add Draft has more than one
+          name: const [null, 'Drafts', 'Settled'][_tab],
+          child: TabBarView(
+            controller: _tabCtrl,
+            children: [
+              _AddDraftContent(
+                initialAccountId: _draftAccountId,
+                open: _tab == 0,
+              ),
+              DraftsPage(
+                onAddDrafts: () => _tabCtrl.animateTo(0),
+                onViewSettled: () => _tabCtrl.animateTo(2),
+              ),
+              SettledPage(initialFilters: _settledFilters),
+            ],
+          ),
         ),
       ),
     );
@@ -210,8 +215,27 @@ class _AddDraftContentState extends State<_AddDraftContent> {
         (id == null && app.upload.phase != UploadPhase.none);
   }
 
+  String _screenName(UploadPhase phase) => !_isStatement
+      ? 'Add Draft - Manual'
+      : switch (phase) {
+          UploadPhase.none || UploadPhase.locked => 'Add Draft - Statement',
+          UploadPhase.sending || UploadPhase.processing => 'Statement Processing',
+          UploadPhase.review => 'Statement Review',
+          UploadPhase.completed => 'Statement Imported',
+          UploadPhase.failed => 'Statement Failed',
+        };
+
   @override
   Widget build(BuildContext context) {
+    final phase =
+        context.select<AppController, UploadPhase>((a) => a.upload.phase);
+    return ScreenView(
+      name: widget.open ? _screenName(phase) : null,
+      child: _buildPage(),
+    );
+  }
+
+  Widget _buildPage() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

@@ -4,6 +4,7 @@ class SessionStore {
   static const _kToken = 'session_token';
   static const _kShowWelcome = 'show_welcome';
   static const _kSeenUpload = 'seen_upload';
+  static const _kUserId = 'user_id';
 
   Future<String?> loadToken() async {
     final p = await SharedPreferences.getInstance();
@@ -19,6 +20,17 @@ class SessionStore {
     final p = await SharedPreferences.getInstance();
     await p.remove(_kToken);
     await p.remove(_kShowWelcome);
+    await p.remove(_kUserId);
+  }
+
+  Future<String?> loadUserId() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString(_kUserId);
+  }
+
+  Future<void> saveUserId(String id) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kUserId, id);
   }
 
   /// The last statement upload whose result the user has seen.

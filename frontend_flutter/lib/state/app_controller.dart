@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/analytics.dart';
 import '../data/api_client.dart';
 import '../data/finapp_api.dart';
 import '../data/models/models.dart';
@@ -155,12 +156,26 @@ class AppController extends ChangeNotifier {
     try {
       await refreshAll();
       notifyListeners();
+      unawaited(_setAnalyticsUser());
     } catch (_) {
       showWelcome = false;
       await _session.clear();
       _client.token = null;
       _token = null;
     }
+  }
+
+  /// [id] is null for a restored session. It is only asked for when the login
+  /// was before the app had analytics.
+  Future<void> _setAnalyticsUser([String? id]) async {
+    if (!Analytics.isOn) return;
+    final token = _token;
+    try {
+      id ??= await _session.loadUserId() ?? await _api.fetchUserId();
+      if (_token != token) return; // logged out meanwhile
+      Analytics.setUser(id);
+      await _session.saveUserId(id);
+    } catch (_) {}
   }
 
   Future<void> sendLoginOtp(String email) => _api.sendLoginOtp(email);
@@ -177,6 +192,7 @@ class AppController extends ChangeNotifier {
     await _session.saveShowWelcome(showWelcome);
     final u = res['user'] as Map<String, dynamic>;
     user = UserDto.fromJson(u);
+    unawaited(_setAnalyticsUser(user!.id));
     await refreshAll();
     notifyListeners();
   }
@@ -194,6 +210,7 @@ class AppController extends ChangeNotifier {
     await _session.clear();
     _client.token = null;
     _token = null;
+    Analytics.forgetUser();
     upload.clear();
     user = null;
     showWelcome = false;

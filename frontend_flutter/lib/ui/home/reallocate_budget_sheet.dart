@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/snack_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
@@ -73,7 +74,10 @@ Future<void> showReallocateBudgetSheet(
 }) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) => ReallocateBudgetSheet(budgetId: budgetId),
+      builder: (_) => ScreenView(
+        name: 'Reallocate Budget',
+        child: ReallocateBudgetSheet(budgetId: budgetId),
+      ),
     ),
   );
 }
@@ -1044,6 +1048,7 @@ class _ReallocateBudgetSheetState extends State<ReallocateBudgetSheet> {
     final requiredAmount = _amount;
     final picked = await showModalBottomSheet<String>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Choose Budget'),
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),

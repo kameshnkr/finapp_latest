@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
@@ -114,7 +115,10 @@ class _BudgetTabState extends State<BudgetTab> {
                   alignment: Alignment.centerLeft,
                   child: _UnallocatedCard(
                     paise: totalOf(null, accounts),
-                    onTap: () => _openAccounts(null, 'Unallocated'),
+                    onTap: () {
+                      Analytics.tap('Unallocated');
+                      _openAccounts(null, 'Unallocated');
+                    },
                   ),
                 ),
               ),
@@ -153,7 +157,10 @@ class _BudgetTabState extends State<BudgetTab> {
                           budget: b,
                           accountCount: accountCountOf(b.id, accounts),
                           highlighted: b.id == _highlightedId,
-                          onOpenAccounts: () => _openAccounts(b.id, b.name),
+                          onOpenAccounts: () {
+                            Analytics.tap('Funds Available');
+                            _openAccounts(b.id, b.name);
+                          },
                           onShowAccounts: widget.onShowAccounts,
                         ),
                       DisabledSection(
@@ -226,9 +233,12 @@ class _BudgetCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => BudgetDetailScreen(
-              budgetId: b.id,
-              onShowAccounts: onShowAccounts,
+            builder: (_) => ScreenView(
+              name: 'Budget Details',
+              child: BudgetDetailScreen(
+                budgetId: b.id,
+                onShowAccounts: onShowAccounts,
+              ),
             ),
           ),
         ),

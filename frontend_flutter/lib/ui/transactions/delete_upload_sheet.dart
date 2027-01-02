@@ -14,6 +14,7 @@ const _months = [
 Future<void> showDeleteUploadSheet(BuildContext context) async {
   final deleted = await showModalBottomSheet<int>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Delete Upload'),
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(
@@ -82,6 +83,7 @@ class _DeleteUploadSheetState extends State<_DeleteUploadSheet> {
     final app = context.read<AppController>();
     final confirmed = await showDialog<bool>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Confirm Delete Upload'),
       builder: (_) => _ConfirmDialog(
         title: 'Delete ${_drafts(upload.count)}?',
         upload: '${_accountName(upload)} · ${_period(upload)}',

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:finapp/core/analytics.dart';
 import 'package:finapp/core/app_theme.dart';
 import 'package:finapp/data/api_client.dart';
 import 'package:finapp/state/app_controller.dart';
@@ -329,6 +330,49 @@ void main() {
     await tap('Create reconciliation');
     expect(find.text(skipped), findsNothing);
     expect(await reconciles(), isTrue);
+  });
+
+  uploadTest('the analytics get the screens, and nothing else', (a) async {
+    final sent = <Map<String, dynamic>>[];
+    Analytics.start(
+      on: true,
+      client: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        sent.addAll((body['batch'] as List).cast());
+        return http.Response('{}', 200);
+      }),
+    );
+    await a.open();
+    Analytics.setUser('7');
+    await a.tap('Accounts');
+    await a.wait();
+    await a.openTab();
+    await a.wait();
+    await a.tap('Manual');
+    await a.wait();
+    await a.tap('Statement');
+    await a.tap('Axis Account');
+    await a.tap('Pick PDF & Upload');
+    await a.wait();
+    server.status = 'AWAITING_CONFIRMATION';
+    await a.wait(4);
+    await a.tap('Drafts');
+    await a.wait();
+    await a.back();
+    await a.tap('Investments');
+    await a.wait();
+    await a.tap('Banking');
+    await a.tap('Profile');
+    await a.wait();
+    Analytics.forgetUser(); // sends the rest
+    await a.wait();
+    Analytics.stop();
+    expect([for (final e in sent.skip(1)) e['properties'][r'$screen_name']], [
+      'Budgets', 'Accounts', 'Add Draft - Statement', 'Add Draft - Manual', 'Add Draft - Statement',
+      'Statement Processing', 'Statement Review', 'Drafts', 'Accounts', 'Pots', 'Accounts', 'Profile',
+    ]);
+    expect('$sent', isNot(contains('Axis')));
+    expect('$sent', isNot(contains('june.pdf')));
   });
 
   uploadTest('says what is waiting for review', (a) async {

@@ -15,6 +15,7 @@ Future<void> showSettledPeriodsDialog(
 }) async {
   final viewPeriods = await showDialog<bool>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Settled Periods'),
     barrierDismissible: false,
     builder: (_) => SettledPeriodsDialog(
       budgetName: budgetName,

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import '../../core/snack_utils.dart';
 import '../../data/api_client.dart';
@@ -34,7 +35,10 @@ Future<void> showMoveFunds(
 ) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
-      builder: (_) => MoveFundsScreen(account: account, budgetId: budgetId),
+      builder: (_) => ScreenView(
+        name: 'Adjust Funds',
+        child: MoveFundsScreen(account: account, budgetId: budgetId),
+      ),
     ),
   );
 }

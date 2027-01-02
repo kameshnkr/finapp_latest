@@ -12,6 +12,7 @@ Future<String?> showPotIconPicker(
 }) {
   return showModalBottomSheet<String>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Choose Pot Icon'),
     // Default (non-scroll-controlled) bottom sheets cap their height well
     // below the full screen, which isn't enough for a 26-icon grid — it
     // was overflowing. isScrollControlled lets it grow up to the

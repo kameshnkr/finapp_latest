@@ -19,6 +19,7 @@ void showPreviousPeriodsSheet(
   final api = context.read<AppController>().api;
   showModalBottomSheet<void>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Previous Periods'),
     isScrollControlled: true,
     useSafeArea: true,
     builder: (_) => PreviousPeriodsSheet(
