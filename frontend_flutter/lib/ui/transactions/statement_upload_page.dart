@@ -9,6 +9,7 @@ import '../../core/date_utils.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/statement_upload.dart';
+import '../../utils/amount_formatter.dart';
 import '../../utils/period_labels.dart';
 import 'account_choices.dart';
 import 'pdf_password_sheet.dart';
@@ -42,8 +43,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
   bool? _isLatestStatement = true;
 
   bool _createDummy = true;
-  // null = not yet chosen, true = create reconciliation, false = skip
-  bool? _acctReconcileChoice;
+  bool _reconcileAccount = true;
   bool _askingPassword = false;
 
   // Continuous spin animation for the processing indicator
@@ -86,7 +86,7 @@ class _StatementUploadPageState extends State<StatementUploadPage>
     setState(() {
       if (_upload.phase != UploadPhase.review) {
         _createDummy = true;
-        _acctReconcileChoice = null;
+        _reconcileAccount = true;
       }
     });
     if (!widget.open) return;
@@ -196,9 +196,18 @@ class _StatementUploadPageState extends State<StatementUploadPage>
   Future<void> _onConfirm() async {
     final problem = await _upload.confirm(
       createDummy: _createDummy,
-      createAccountBalanceDummy: _acctReconcileChoice == true,
+      createAccountBalanceDummy: _reconcileAccount,
     );
     if (problem != null && mounted) _snack(problem);
+  }
+
+  Future<void> _onSkipReconciliation() async {
+    final skip = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _SkipReconciliationDialog(),
+    );
+    if (skip == null || !mounted) return;
+    setState(() => _reconcileAccount = !skip);
   }
 
   /// Also for "Discard All".
@@ -411,12 +420,18 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             ),
 
             const SizedBox(height: 24),
-            Text(
-              'You can leave this screen and return if this takes time.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-              textAlign: TextAlign.center,
+            // Only once it takes a while: appearing late, it gets noticed
+            AnimatedOpacity(
+              opacity: _upload.isSlow ? 1 : 0,
+              duration: const Duration(milliseconds: 400),
+              child: Text(
+                'You can leave this screen and return if this takes time.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: cs.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                textAlign: TextAlign.center,
+              ),
             ),
             const SizedBox(height: 12),
             // Not while it is sent: there is nothing to cancel yet
@@ -449,16 +464,18 @@ class _StatementUploadPageState extends State<StatementUploadPage>
     final cs = Theme.of(context).colorScheme;
     final hasInternalDelta = data.delta > 0;
     final hasAcctDelta = (data.acctDelta ?? 0) > 0;
-    final acctChoicePending = hasAcctDelta && _acctReconcileChoice == null;
     final isConfirming = _upload.isConfirming;
     final isRejecting = _upload.isCancelling;
-    final canConfirm = !isConfirming && !isRejecting && !acctChoicePending;
+    final canConfirm = !isConfirming && !isRejecting;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _ReviewTitle(data: data),
+          const SizedBox(height: 16),
+
           // ── Transaction stats card ──────────────────────────────────────
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -515,10 +532,10 @@ class _StatementUploadPageState extends State<StatementUploadPage>
             const SizedBox(height: 20),
             _AccountBalanceSection(
               data: data,
-              selectedChoice: _acctReconcileChoice,
-              isConfirming: isConfirming || isRejecting,
-              onChoiceChanged: (v) => setState(() => _acctReconcileChoice = v),
-              formatDate: _formatDate,
+              reconcile: _reconcileAccount,
+              enabled: canConfirm,
+              onReconcile: () => setState(() => _reconcileAccount = true),
+              onSkip: _onSkipReconciliation,
             ),
           ],
 
@@ -1008,6 +1025,47 @@ class _ValidationWarning extends StatelessWidget {
   }
 }
 
+/// What is waiting here, for a user who comes back to it later.
+class _ReviewTitle extends StatelessWidget {
+  const _ReviewTitle({required this.data});
+
+  final StatementConfirmationDataDto data;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final account = context
+        .watch<AppController>()
+        .accounts
+        .where((a) => a.id == data.accountId)
+        .firstOrNull;
+    final uploaded = formatRecentDateTime(data.uploadedAt);
+    final details = [
+      if (account != null) account.name,
+      if (uploaded != null) 'Uploaded $uploaded',
+    ].join(' · ');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Statement review pending',
+          style: theme.textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        if (details.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            details,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _ConfirmStat extends StatelessWidget {
   const _ConfirmStat({
     required this.label,
@@ -1025,14 +1083,16 @@ class _ConfirmStat extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
+        Expanded(
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+          ),
         ),
+        const SizedBox(width: 12),
         Text(
           value,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -1282,7 +1342,7 @@ class _InternalBalanceSection extends StatelessWidget {
         isError ? AppColors.loss.withAlpha(18) : Colors.amber.shade50;
     final borderColor =
         isError ? AppColors.loss.withAlpha(80) : Colors.amber.shade300;
-    final amountStr = _fmt(data.delta);
+    final amountStr = _rupees(data.delta);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1381,36 +1441,35 @@ class _InternalBalanceSection extends StatelessWidget {
       ],
     );
   }
-
-  String _fmt(double v) =>
-      '₹${v % 1 == 0 ? v.toInt() : v.toStringAsFixed(2)}';
 }
 
 // ── Account balance mismatch section ─────────────────────────────────────────
 
+String _rupees(double v) => exactRupees((v * 100).round());
+
 class _AccountBalanceSection extends StatelessWidget {
   const _AccountBalanceSection({
     required this.data,
-    required this.selectedChoice,
-    required this.isConfirming,
-    required this.onChoiceChanged,
-    required this.formatDate,
+    required this.reconcile,
+    required this.enabled,
+    required this.onReconcile,
+    required this.onSkip,
   });
 
   final StatementConfirmationDataDto data;
-  /// null = not chosen yet, true = create reconciliation, false = skip
-  final bool? selectedChoice;
-  final bool isConfirming;
-  final ValueChanged<bool> onChoiceChanged;
-  final String Function(String) formatDate;
+
+  /// false = the user chose to skip it.
+  final bool reconcile;
+  final bool enabled;
+  final VoidCallback onReconcile;
+  final VoidCallback onSkip;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final acctDelta = data.acctDelta!;
-    final dummyType = data.acctDummyType ?? 'CREDIT';
-    final amountStr = _fmt(acctDelta);
-    final choicePending = selectedChoice == null;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final gap = _rupees(data.acctDelta!);
+    final type = (data.acctDummyType ?? 'CREDIT').toLowerCase();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1419,35 +1478,23 @@ class _AccountBalanceSection extends StatelessWidget {
         Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: cs.tertiaryContainer.withAlpha(80),
                 borderRadius: BorderRadius.circular(AppRadii.sm),
                 border: Border.all(color: cs.tertiary.withAlpha(80)),
               ),
               child: Icon(Icons.account_balance_rounded,
-                  color: cs.tertiary, size: 22),
+                  color: cs.tertiary, size: 20),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Account Balance Mismatch',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: cs.tertiary,
-                        ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Your app balance won\'t match the statement closing balance after settling. This may be due to missed transactions.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                  ),
-                ],
+              child: Text(
+                'Account Balance Mismatch',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: cs.tertiary,
+                ),
               ),
             ),
           ],
@@ -1467,19 +1514,19 @@ class _AccountBalanceSection extends StatelessWidget {
               if (data.acctClosingBalance != null)
                 _ConfirmStat(
                   label: 'Statement closing balance',
-                  value: _fmt(data.acctClosingBalance!),
+                  value: _rupees(data.acctClosingBalance!),
                 ),
               if (data.acctProjectedBalance != null) ...[
                 const SizedBox(height: 8),
                 _ConfirmStat(
-                  label: 'Projected after settling',
-                  value: _fmt(data.acctProjectedBalance!),
+                  label: 'In-app projected balance',
+                  value: _rupees(data.acctProjectedBalance!),
                 ),
               ],
               const Divider(height: 20),
               _ConfirmStat(
-                label: 'Account balance gap',
-                value: amountStr,
+                label: 'Balance gap',
+                value: gap,
                 valueColor: cs.tertiary,
                 bold: true,
               ),
@@ -1488,142 +1535,116 @@ class _AccountBalanceSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // ── Explicit choice prompt ───────────────────────────────────────────
-        if (choicePending)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Icon(Icons.touch_app_rounded,
-                    size: 14, color: cs.onSurfaceVariant),
-                const SizedBox(width: 6),
-                Text(
-                  'Choose how to handle this gap',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-              ],
+        // ── Reconcile, or quietly skip it ────────────────────────────────────
+        _ReconcileOption(
+          selected: reconcile,
+          description: 'Add a $type of $gap to match the balance.',
+          onTap: enabled ? onReconcile : null,
+        ),
+        const SizedBox(height: 4),
+        Center(
+          child: TextButton(
+            onPressed: enabled && reconcile ? onSkip : null,
+            style: TextButton.styleFrom(
+              foregroundColor: cs.onSurfaceVariant,
+              disabledForegroundColor: cs.onSurfaceVariant,
+              textStyle: theme.textTheme.bodySmall,
             ),
+            child: Text(
+                reconcile ? 'Skip for now' : "Skipped. Balance won't match."),
           ),
-
-        // ── Two-option selector ──────────────────────────────────────────────
-        Row(
-          children: [
-              Expanded(
-                child: _ChoiceOption(
-                  selected: selectedChoice == true,
-                  enabled: !isConfirming,
-                  label: 'Create reconciliation',
-                  description: 'Add a ${dummyType.toLowerCase()} of $amountStr on ${formatDate(data.latestDate)}',
-                  selectedColor: cs.tertiary,
-                  onTap: isConfirming ? null : () => onChoiceChanged(true),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _ChoiceOption(
-                  selected: selectedChoice == false,
-                  enabled: !isConfirming,
-                  label: 'Skip for now',
-                  description: 'Import transactions without reconciling',
-                  selectedColor: cs.onSurfaceVariant,
-                  onTap: isConfirming ? null : () => onChoiceChanged(false),
-                ),
-              ),
-          ],
         ),
       ],
     );
   }
-
-  String _fmt(double v) =>
-      '₹${v % 1 == 0 ? v.toInt() : v.toStringAsFixed(2)}';
 }
 
-class _ChoiceOption extends StatelessWidget {
-  const _ChoiceOption({
+class _ReconcileOption extends StatelessWidget {
+  const _ReconcileOption({
     required this.selected,
-    required this.enabled,
-    required this.label,
     required this.description,
-    required this.selectedColor,
     required this.onTap,
   });
 
   final bool selected;
-  final bool enabled;
-  final String label;
   final String description;
-  final Color selectedColor;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final borderColor = selected ? selectedColor : cs.outline.withAlpha(100);
-    final bgColor = selected ? selectedColor.withAlpha(18) : cs.surfaceContainerLow;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(AppRadii.md),
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(AppRadii.md),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadii.md),
-            border: Border.all(color: borderColor, width: selected ? 1.8 : 1),
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      child: Material(
+        color: selected ? cs.primary.withAlpha(18) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          side: BorderSide(
+            color: selected ? cs.primary : cs.outline.withAlpha(100),
+            width: selected ? 1.8 : 1,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Radio indicator
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: selected ? selectedColor : Colors.transparent,
-                    border: Border.all(
-                      color: selected ? selectedColor : cs.outline.withAlpha(140),
-                      width: 2,
-                    ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked,
+                  color: selected ? cs.primary : cs.outline,
+                  size: 22,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Create reconciliation',
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.gain.withAlpha(24),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              'Recommended',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: AppColors.gain,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        description,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ],
                   ),
-                  child: selected
-                      ? const Icon(Icons.check_rounded,
-                          size: 11, color: Colors.white)
-                      : null,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: selected ? selectedColor : cs.onSurface,
-                          ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      description,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                            height: 1.35,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1631,3 +1652,37 @@ class _ChoiceOption extends StatelessWidget {
   }
 }
 
+/// Gives true to skip, false to reconcile, and null when it was just closed.
+class _SkipReconciliationDialog extends StatelessWidget {
+  const _SkipReconciliationDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Skip reconciliation?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+              "Your balance in the app won't match your bank account."),
+          const SizedBox(height: 20),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Reconcile balance'),
+          ),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(
+              foregroundColor:
+                  Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            child: const Text('Skip, not my latest statement',
+                textAlign: TextAlign.center),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -82,6 +82,11 @@ class StatementUpload extends ChangeNotifier {
   bool get isCancelling => _isCancelling;
   bool _isCancelling = false;
 
+  /// Whether the user has been waiting for a while.
+  bool get isSlow => _isSlow;
+  bool _isSlow = false;
+  Timer? _slowTimer;
+
   _Send? _send;
   bool _passwordNotSaved = false;
   bool _seen = false;
@@ -119,6 +124,7 @@ class StatementUpload extends ChangeNotifier {
           rememberPassword: remember,
         );
     _message = 'Uploading...';
+    _startWaiting();
     _set(UploadPhase.sending);
 
     final run = _run;
@@ -145,7 +151,9 @@ class StatementUpload extends ChangeNotifier {
     final run = _run;
     try {
       final job = await _send!(password: password, remember: remember);
-      if (run == _run) _sent(job);
+      if (run != _run) return null;
+      _startWaiting(); // not the time it took to type the password
+      _sent(job);
     } catch (e) {
       if (run != _run) return null;
       if (e is ApiException && e.code == 'PDF_PASSWORD_INCORRECT') {
@@ -154,6 +162,15 @@ class StatementUpload extends ChangeNotifier {
       _fail(friendlyApiError(e));
     }
     return null;
+  }
+
+  void _startWaiting() {
+    _slowTimer?.cancel();
+    _isSlow = false;
+    _slowTimer = Timer(const Duration(seconds: 8), () {
+      _isSlow = true;
+      _notify();
+    });
   }
 
   void _sent(StatementJobDto job) {
@@ -208,6 +225,7 @@ class StatementUpload extends ChangeNotifier {
       _reset();
       _jobId = latest.jobId;
       _phase = UploadPhase.none; // until its status is known
+      _isSlow = true; // it was left before
       await _poll();
     } else if (_isActive || _phase == UploadPhase.none) {
       await _poll();
@@ -334,7 +352,9 @@ class StatementUpload extends ChangeNotifier {
   void _reset() {
     _run++;
     _timer?.cancel();
-    _timer = null;
+    _slowTimer?.cancel();
+    _timer = _slowTimer = null;
+    _isSlow = false;
     _jobId = _fileName = _message = null;
     _status = _error = '';
     _result = null;

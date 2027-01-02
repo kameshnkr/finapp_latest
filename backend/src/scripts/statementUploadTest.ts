@@ -1,6 +1,7 @@
 /**
- * TEST SCRIPT — finding a statement upload again, one at a time, and uploads
- * that count as cancelled after 60 minutes.
+ * TEST SCRIPT — finding a statement upload again, one at a time, and when an
+ * upload counts as cancelled: a review after 48 hours, a stuck one after 60
+ * minutes.
  *
  * Runs against the database in backend/.env with a temporary user that is
  * deleted at the end. Refuses production.
@@ -57,7 +58,11 @@ async function main(): Promise<void> {
   const latest = async () => (await call(controller.getLatest)).upload;
   const status = (id: string) => call(controller.getStatus, { query: { job_id: id } });
   const age = (id: string, minutes: number) =>
-    pool.query(`UPDATE statement_jobs SET created_at = now() - $2 * interval '1 minute' WHERE id = $1`, [id, minutes]);
+    pool.query(
+      `UPDATE statement_jobs SET created_at = now() - $2 * interval '1 minute',
+         updated_at = now() - $2 * interval '1 minute' WHERE id = $1`,
+      [id, minutes]
+    );
   const stored = async (id: string) =>
     (await pool.query(`SELECT status FROM statement_jobs WHERE id = $1`, [id])).rows[0].status as string;
   const waiting = (id: string) =>
@@ -79,12 +84,12 @@ async function main(): Promise<void> {
   check("not an old one", await latest(), null);
   check("whose result is still there", (await status(a)).status, "COMPLETED");
 
-  console.log("\nAfter 60 minutes it counts as cancelled");
+  console.log("\nA review counts as cancelled after 48 hours");
   await jobRepo.createJob(pool, b, userId, axis);
   await waiting(b);
-  await age(b, 59);
-  check("not at 59 minutes", [(await latest())?.job_id, (await getAccountBlockers(userId, axis)).uploads.length], [b, 1]);
-  await age(b, 61);
+  await age(b, 48 * 60 - 1);
+  check("not just before", [(await latest())?.job_id, (await getAccountBlockers(userId, axis)).uploads.length], [b, 1]);
+  await age(b, 48 * 60 + 1);
   check("not found any more", await latest(), null);
   check("its status says so", await status(b), { status: "REJECTED", expired: true });
   check("can't be confirmed", await confirm(b), "This upload has expired. Please upload the statement again.");
@@ -92,6 +97,50 @@ async function main(): Promise<void> {
   check("and can't complete", await jobRepo.completeJob(pool, b, {}), false);
   check("the stored status is unchanged", await stored(b), "AWAITING_CONFIRMATION");
   check("doesn't block disabling the account", (await getAccountBlockers(userId, axis)).uploads, []);
+
+  console.log("\nOne that is stuck counts as cancelled after 60 minutes");
+  const stuck = `${EMAIL}-stuck`;
+  await jobRepo.createJob(pool, stuck, userId, axis);
+  await age(stuck, 59);
+  check("not at 59 minutes", (await latest())?.job_id, stuck);
+  await age(stuck, 61);
+  check("not found any more", [await latest(), await jobRepo.hasUnfinishedJob(pool, userId)], [null, false]);
+
+  console.log("\nReviewing it a day later");
+  const old = `${EMAIL}-old`, newer = `${EMAIL}-newer`;
+  const pending = (n: number, amount: string) => ({
+    direction: "credit" as const, amount, description: `row ${n}`, descriptionReadable: null,
+    transactionDate: "2026-12-31", statementSeq: n, balanceAfter: null, fingerprint: `v2:${EMAIL}-${n}`,
+  });
+  await jobRepo.createJob(pool, old, userId, axis);
+  await jobRepo.setAwaitingConfirmation(pool, old, {
+    pending_transactions: [pending(0, "100.00")], total_extracted: 1, duplicates_skipped: 0, delta: 0, latest_date: "2026-12-31",
+    acct_delta: 900, acct_dummy_type: "CREDIT", acct_db_balance: 0, acct_projected_balance: 100, acct_closing_balance: 1000,
+  });
+  await age(old, 24 * 60);
+  await jobRepo.createJob(pool, newer, userId, axis);
+  await jobRepo.completeJob(pool, newer, {});
+  check("found before one that has ended since", (await latest())?.job_id, old);
+  const gap = async () => {
+    const d = (await status(old)).confirmation_data;
+    return [d.acct_delta, d.acct_dummy_type, d.acct_projected_balance];
+  };
+  const shown = (await status(old)).confirmation_data;
+  check("its account and when it was uploaded",
+    [shown.account_id, Math.round((Date.now() - new Date(shown.uploaded_at).getTime()) / 3_600_000)], [axis.toString(), 24]);
+  check("gap", await gap(), [900, "CREDIT", 100]);
+  const setBalance = (v: number) => pool.query("UPDATE accounts SET total_balance = $2 WHERE id = $1", [axis, v]);
+  await setBalance(900);
+  check("none once the balance matches", await gap(), [null, null, 1000]);
+  await setBalance(1200);
+  check("follows the balance", await gap(), [300, "DEBIT", 1300]);
+  check("confirmed", await call(controller.confirmStatement, { body: { job_id: old, create_dummy: false, create_account_balance_dummy: true } }), { status: "COMPLETED" });
+  check("and completed", await stored(old), "COMPLETED");
+  check("reconciled with the current gap",
+    (await pool.query(`SELECT direction, amount::text FROM transactions WHERE account_id = $1 ORDER BY statement_seq`, [axis])).rows,
+    [{ direction: "credit", amount: "100.00" }, { direction: "debit", amount: "300.00" }]);
+  await pool.query(`DELETE FROM transactions WHERE account_id = $1`, [axis]);
+  await setBalance(0);
 
   console.log("\nOne at a time");
   const dir = mkdtempSync(join(tmpdir(), "upload-test-"));

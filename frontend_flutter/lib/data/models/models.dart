@@ -645,6 +645,8 @@ class StatementConfirmationDataDto {
     required this.totalExtracted,
     required this.duplicatesSkipped,
     required this.pendingCount,
+    this.accountId,
+    this.uploadedAt,
     this.acctDelta,
     this.acctDummyType,
     this.acctDbBalance,
@@ -658,6 +660,10 @@ class StatementConfirmationDataDto {
   /// (the statement prints nothing to check against)
   final String verificationStatus;
   final List<String> verificationMessages;
+
+  /// The account it was uploaded for, and when (ISO-8601, UTC)
+  final String? accountId;
+  final String? uploadedAt;
 
   /// Absolute internal balance gap (₹) — from opening/closing check
   final double delta;
@@ -707,6 +713,8 @@ class StatementConfirmationDataDto {
         totalExtracted: (j['total_extracted'] as num).toInt(),
         duplicatesSkipped: (j['duplicates_skipped'] as num).toInt(),
         pendingCount: (j['pending_count'] as num).toInt(),
+        accountId: j['account_id'] as String?,
+        uploadedAt: j['uploaded_at'] as String?,
         acctDelta: j['acct_delta'] != null
             ? (j['acct_delta'] as num).toDouble()
             : null,

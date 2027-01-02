@@ -61,6 +61,15 @@ String formatLocalDateTime(String? iso) {
   }
 }
 
+/// The same without the year, for something recent: "29 Mar, 1:00 PM".
+/// null when it can't be read.
+String? formatRecentDateTime(String? iso) {
+  final dt = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (dt == null) return null;
+  final [_, month, _, time, ampm] = _format(dt).split(' ');
+  return '${dt.day} $month, $time $ampm';
+}
+
 String _format(DateTime dt, {bool dateOnly = false}) {
   const months = [
     'Jan','Feb','Mar','Apr','May','Jun',
