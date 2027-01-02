@@ -5,6 +5,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 
 export const authRouter = Router();
 
+authRouter.post("/otp", asyncHandler(authController.sendOtp));
 authRouter.post("/login", asyncHandler(authController.login));
 
 authRouter.post(

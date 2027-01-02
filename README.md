@@ -98,7 +98,9 @@ or
 flutter run --dart-define=API_BASE=https://finapp-api-production.up.railway.app
 ```
 
-Log in with any email and the OTP from `STATIC_OTP` in the backend `.env`.
+Log in with any email and the OTP from `STATIC_OTP` in the backend `.env`. This
+works only with `ENVIRONMENT=development`. Any other value, or none, sends OTPs by
+email and needs `BREVO_API_KEY` and `BREVO_SENDER_EMAIL`.
 
 ## Install on an Android phone (release APK)
 

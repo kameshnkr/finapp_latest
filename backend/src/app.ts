@@ -36,6 +36,8 @@ function buildCorsOptions(): CorsOptions {
 
 export function createApp() {
   const app = express();
+  // Railway's proxy: without this, every user would share the proxy's IP.
+  app.set("trust proxy", 1);
 
   app.use(cors(buildCorsOptions()));
   app.use(express.json({ limit: "1mb" }));
