@@ -5,15 +5,19 @@ import * as authService from "../services/authService.js";
 import * as userRepo from "../repositories/userRepository.js";
 import { pool } from "../db/pool.js";
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  otp: z.string().min(1),
-});
+const emailSchema = z.string().trim().toLowerCase().email().max(254);
+const sendOtpSchema = z.object({ email: emailSchema });
+const loginSchema = z.object({ email: emailSchema, otp: z.string().trim().min(1).max(20) });
+
+export async function sendOtp(req: Request, res: Response): Promise<void> {
+  const { email } = sendOtpSchema.parse(req.body);
+  await authService.sendOtp(email, req.ip ?? "");
+  res.status(204).end();
+}
 
 export async function login(req: Request, res: Response): Promise<void> {
-  console.log("login", req.body);
   const body = loginSchema.parse(req.body);
-  const result = await authService.loginWithStaticOtp(body.email, body.otp);
+  const result = await authService.login(body.email, body.otp);
   res.json({
     token: result.token,
     user: { id: result.userId.toString(), email: result.email },

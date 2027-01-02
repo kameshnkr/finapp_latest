@@ -163,6 +163,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> sendLoginOtp(String email) => _api.sendLoginOtp(email);
+
   Future<void> login(String email, String otp) async {
     error = null;
     final res = await _api.login(email, otp);

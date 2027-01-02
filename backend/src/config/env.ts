@@ -8,10 +8,18 @@ function requireEnv(name: string): string {
   return v;
 }
 
+// The fixed OTP works only when this says so: anything else, also a missing
+// value, sends real OTPs by email.
+const useStaticOtp = process.env.ENVIRONMENT?.trim().toLowerCase() === "development";
+
 export const env = {
   port: Number(process.env.PORT ?? "3000"),
   databaseUrl: requireEnv("DATABASE_URL"),
-  staticOtp: requireEnv("STATIC_OTP"),
+  useStaticOtp,
+  staticOtp: useStaticOtp ? requireEnv("STATIC_OTP") : "",
+  brevoApiKey: useStaticOtp ? "" : requireEnv("BREVO_API_KEY"),
+  // Must be a verified sender in Brevo.
+  brevoSenderEmail: useStaticOtp ? "" : requireEnv("BREVO_SENDER_EMAIL"),
   corsOrigin: process.env.CORS_ORIGIN ?? "*",
   // LLM provider — "gemini" | "grok" | "openai"  (default: grok)
   llmProvider: (process.env.LLM_PROVIDER ?? "grok") as "gemini" | "grok" | "openai",

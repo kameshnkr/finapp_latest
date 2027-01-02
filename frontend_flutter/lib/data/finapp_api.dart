@@ -6,6 +6,10 @@ class FinappApi {
 
   final ApiClient _client;
 
+  Future<void> sendLoginOtp(String email) async {
+    await _client.postJson('/api/auth/otp', body: {'email': email});
+  }
+
   Future<Map<String, dynamic>> login(String email, String otp) async {
     final j =
         await _client.postJson(
