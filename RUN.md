@@ -6,6 +6,7 @@ Dev Environment(./backend):
         $ npm run dev
     Frontend(./frontend_flutter): 
         $ flutter run --dart-define=API_BASE=http://localhost:3000
+        $ flutter run --dart-define=API_BASE=http://localhost:3000 --dart-define=ANALYTICS=true //for analytics.
 
 
 Live:
