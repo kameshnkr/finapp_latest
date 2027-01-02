@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { parseForcedLlmAccounts, parseIdList } from "./statementParserConfig.js";
 
 dotenv.config();
 
@@ -36,6 +37,10 @@ export const env = {
   // Statement upload limits (override via env vars)
   maxStatementPages: parseInt(process.env.MAX_STATEMENT_PAGES ?? "10", 10),
   maxStatementFileSizeKb: parseInt(process.env.MAX_STATEMENT_FILE_SIZE_KB ?? "200", 10),
+  // Statements of these accounts skip the static parsers, to test the LLM.
+  forcedLlmAccounts: parseForcedLlmAccounts(process.env.FORCED_LLM_STATEMENT_PARSER_ACCOUNTS),
+  // Static parsers switched off for everyone; ids are in services/parsers/index.ts.
+  disabledStaticParserIds: parseIdList(process.env.DISABLE_STATIC_PARSER_IDS),
   // 64 hex chars. Encrypts saved statement PDF passwords; without it, protected
   // PDFs still upload but the password is not remembered.
   statementPasswordKey: process.env.STATEMENT_PASSWORD_KEY ?? "",
