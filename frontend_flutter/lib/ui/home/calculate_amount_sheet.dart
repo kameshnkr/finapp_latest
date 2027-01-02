@@ -17,6 +17,7 @@ Future<CalculatedAmount?> showCalculateAmountSheet(
 }) {
   return showModalBottomSheet<CalculatedAmount>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Calculate Amount'),
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(

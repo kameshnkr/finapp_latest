@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import 'package:provider/provider.dart';
 import '../widgets/date_filter_bar.dart';
@@ -369,6 +370,7 @@ class _DraftsPageState extends State<DraftsPage> {
     } else if (drafts.any((tx) => tx.direction != direction)) {
       await showDialog<void>(
         context: context,
+        routeSettings: const RouteSettings(name: 'Select All Drafts'),
         builder: (ctx) => AlertDialog(
           content: Text('Selecting all $direction transactions, because debits '
               "and credits can't be settled together."),
@@ -748,10 +750,14 @@ class _DraftsPageState extends State<DraftsPage> {
             selectMode: _selectMode,
             selectedCount: _selected.length,
             selectedIds: _selected,
-            onSettleSingle: () => _openSettle(drafts),
-            onEnableMultiSelect: () => setState(() {
-              _selectMode = true;
-            }),
+            onSettleSingle: () {
+              Analytics.tap('Settle Single');
+              _openSettle(drafts);
+            },
+            onEnableMultiSelect: () {
+              Analytics.tap('Settle Multiple');
+              setState(() => _selectMode = true);
+            },
             onCancelMultiSelect: () => setState(() {
               _stopSelectingAll();
               _selectMode = false;
@@ -759,8 +765,12 @@ class _DraftsPageState extends State<DraftsPage> {
               _pickedAll = false;
             }),
             onSettleSelected: () => _openSettle(drafts),
-            onDeleteSelected:
-                _canDelete(drafts) ? () => _deleteSelected(app) : null,
+            onDeleteSelected: !_canDelete(drafts)
+                ? null
+                : () {
+                    Analytics.tap('Delete Drafts');
+                    _deleteSelected(app);
+                  },
             deleting: _deleting,
           ),
       ],

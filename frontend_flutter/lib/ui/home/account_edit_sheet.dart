@@ -461,6 +461,7 @@ Future<void> showEditAccountSheet(
     BuildContext context, String accountId) async {
   final disable = await showModalBottomSheet<bool>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Edit Account'),
     isScrollControlled: true,
     builder: (_) => AccountEditSheet(accountId: accountId),
   );

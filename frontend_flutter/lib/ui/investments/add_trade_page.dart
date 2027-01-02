@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import '../../data/models/investments_models.dart';
 import '../../state/investments_controller.dart';
@@ -363,7 +364,12 @@ class _AddTradePageState extends State<AddTradePage> with SingleTickerProviderSt
               const SizedBox(width: 6),
               IconButton(
                 onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(builder: (_) => const InvestmentsUploadHelpPage()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ScreenView(
+                      name: 'Trades Upload Help',
+                      child: InvestmentsUploadHelpPage(),
+                    ),
+                  ),
                 ),
                 icon: const Icon(Icons.help_outline_rounded, size: 19),
                 tooltip: 'How to download your Holdings & Trade Book files',

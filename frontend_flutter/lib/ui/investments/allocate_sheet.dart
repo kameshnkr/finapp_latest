@@ -23,6 +23,7 @@ Future<Set<String>?> showAllocateSheet(
 }) {
   return showModalBottomSheet<Set<String>>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Allocate Trades'),
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => _AllocateSheet(trades: trades),

@@ -14,6 +14,7 @@ Future<void> showPdfPasswordSheet(
 }) =>
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'PDF Password'),
       isScrollControlled: true,
       useSafeArea: true,
       // Dragging would bypass the PopScope that holds the sheet while unlocking.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import '../../state/app_controller.dart';
 import '../investments/investments_section.dart';
@@ -63,6 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: _BankingSectionRoot(
             globalSwitcher: bankingSwitcher,
             onLogout: () async => app.logout(),
+            isActive: _isBanking,
           ),
         ),
         HeroMode(
@@ -200,10 +202,14 @@ class _BankingSectionRoot extends StatefulWidget {
   const _BankingSectionRoot({
     required this.globalSwitcher,
     required this.onLogout,
+    required this.isActive,
   });
 
   final Widget globalSwitcher;
   final VoidCallback onLogout;
+
+  /// Whether this section is shown, rather than Investments.
+  final bool isActive;
 
   @override
   State<_BankingSectionRoot> createState() => _BankingSectionRootState();
@@ -357,8 +363,23 @@ class _BankingSectionRootState extends State<_BankingSectionRoot>
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
+  String get _screenName => switch (_navIndex) {
+        1 => 'Reports',
+        2 => 'Profile',
+        _ => _homeSubTab.index == 0 ? 'Budgets' : 'Accounts',
+      };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _homeSubTab,
+        builder: (_, page) => ScreenView(
+          name: widget.isActive ? _screenName : null,
+          child: page!,
+        ),
+        child: _buildPage(context),
+      );
+
+  Widget _buildPage(BuildContext context) {
     final app = context.watch<AppController>();
     final draftCount = app.draftCount;
     final allIssues = [

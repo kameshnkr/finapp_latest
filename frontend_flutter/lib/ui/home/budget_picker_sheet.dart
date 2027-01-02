@@ -23,6 +23,7 @@ Future<String?> showBudgetPicker(
 }) {
   return showModalBottomSheet<String>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Choose Budget'),
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(

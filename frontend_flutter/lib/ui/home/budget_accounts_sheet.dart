@@ -121,6 +121,7 @@ Future<void> showBudgetAccountsSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Budget Accounts'),
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(

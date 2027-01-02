@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/analytics.dart';
 import 'core/app_theme.dart';
 import 'data/api_client.dart';
 import 'state/app_controller.dart';
@@ -9,6 +10,7 @@ import 'ui/app_shell.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  Analytics.start();
   runApp(const FinappApp());
 }
 
@@ -34,6 +36,7 @@ class FinappApp extends StatelessWidget {
       child: MaterialApp(
         title: 'Finapp',
         theme: buildFinappTheme(),
+        navigatorObservers: [PopupViews()],
         home: const AppShell(),
       ),
     );

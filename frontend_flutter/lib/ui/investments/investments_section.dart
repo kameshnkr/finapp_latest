@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/app_theme.dart';
 import '../../state/investments_controller.dart';
 import '../widgets/coming_soon_placeholder.dart';
@@ -154,8 +155,23 @@ class _InvestmentsSectionRootState extends State<InvestmentsSectionRoot>
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
+  String get _screenName => switch (_navIndex) {
+        1 => 'Investments Reports',
+        2 => 'Investments Profile',
+        _ => _homeSubTab.index == 0 ? 'Pots' : 'Assets',
+      };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _homeSubTab,
+        builder: (_, page) => ScreenView(
+          name: widget.isActive ? _screenName : null,
+          child: page!,
+        ),
+        child: _buildPage(),
+      );
+
+  Widget _buildPage() {
     return Scaffold(
       appBar: _buildAppBar(),
       body: IndexedStack(

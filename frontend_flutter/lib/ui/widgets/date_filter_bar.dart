@@ -134,6 +134,7 @@ class FilterRow extends StatelessWidget {
   Future<void> _openSheet(BuildContext context) async {
     final filters = await showModalBottomSheet<FilterSelection>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Filters'),
       isScrollControlled: true,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(

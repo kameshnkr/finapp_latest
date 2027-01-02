@@ -20,6 +20,9 @@ Future<void> showCreateAccountSheet(BuildContext context) =>
 Future<void> _show(BuildContext context, _CreateType type) =>
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: RouteSettings(
+        name: type == _CreateType.budget ? 'New Budget' : 'New Account',
+      ),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _CreateSheet(type: type),

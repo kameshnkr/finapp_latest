@@ -182,6 +182,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
   Future<void> _showEditSheet(BuildContext context, BudgetDto budget) async {
     final disable = await showModalBottomSheet<bool>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Edit Budget'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _BudgetEditSheet(budget: budget),
@@ -194,6 +195,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
   void _showAddCategorySheet(BuildContext context, String budgetId) {
     showModalBottomSheet<void>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Add Category'),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _AddCategorySheet(budgetId: budgetId),
@@ -860,6 +862,7 @@ class _CategoryEstimateCardState extends State<_CategoryEstimateCard> {
     final cs = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Delete Category'),
       builder: (ctx) => AlertDialog(
         title: const Text('Delete category?'),
         content: Text(

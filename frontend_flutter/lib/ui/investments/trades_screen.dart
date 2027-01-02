@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/analytics.dart';
 import 'add_trade_page.dart';
 import 'labeled_trades_page.dart';
 import 'unlabeled_trades_page.dart';
@@ -36,7 +37,20 @@ class _InvestmentsTradesScreenState extends State<InvestmentsTradesScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _tabCtrl,
+        builder: (_, page) => ScreenView(
+          name: const [
+            'Add Trades',
+            'Un-labeled Trades',
+            'Labeled Trades',
+          ][_tabCtrl.index],
+          child: page!,
+        ),
+        child: _buildPage(),
+      );
+
+  Widget _buildPage() {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Trades'),

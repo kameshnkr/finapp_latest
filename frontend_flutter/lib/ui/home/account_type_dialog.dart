@@ -13,6 +13,7 @@ Future<String?> confirmAccountType(
   if (to == (from ?? 'bank')) return to;
   return showDialog<String>(
     context: context,
+    routeSettings: const RouteSettings(name: 'Account Type'),
     builder: (_) => _AccountTypeDialog(isNew: from == null, to: to),
   );
 }

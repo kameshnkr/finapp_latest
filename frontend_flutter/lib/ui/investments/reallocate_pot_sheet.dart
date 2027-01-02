@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/analytics.dart';
 import '../../core/snack_utils.dart';
 import '../../data/models/investments_models.dart';
 import '../../state/investments_controller.dart';
@@ -72,7 +73,12 @@ Future<void> showReallocatePotSheet(
   required String potId,
 }) {
   return Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => ReallocatePotSheet(potId: potId)),
+    MaterialPageRoute(
+      builder: (_) => ScreenView(
+        name: 'Reallocate Pot',
+        child: ReallocatePotSheet(potId: potId),
+      ),
+    ),
   );
 }
 
@@ -1145,6 +1151,7 @@ class _ReallocatePotSheetState extends State<ReallocatePotSheet> {
     final requiredAmount = _amount;
     final picked = await showModalBottomSheet<String>(
       context: context,
+      routeSettings: const RouteSettings(name: 'Choose Pot'),
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),

@@ -80,6 +80,7 @@ class _AddDraftPageState extends State<AddDraftPage> {
     final today = DateUtils.dateOnly(DateTime.now());
     final picked = await showDatePicker(
       context: context,
+      routeSettings: const RouteSettings(name: 'Choose Date'),
       initialDate: _date ?? today,
       firstDate: DateTime(today.year - 5),
       lastDate: today,
