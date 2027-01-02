@@ -5,10 +5,14 @@
  *   npm run test:statements
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { PDFDocument } from "pdf-lib";
 import { parseForcedLlmAccounts, parseIdList } from "../config/statementParserConfig.js";
 import { assignFingerprints } from "../services/statementDedupService.js";
 import { isAxisBankPage, parseAxisBankPage } from "../services/parsers/axisBankParser.js";
-import { runStaticParsers, STATEMENT_PARSERS } from "../services/parsers/index.js";
+import { runStaticParsers as runParsers, STATEMENT_PARSERS } from "../services/parsers/index.js";
 import {
   pagesToRetry,
   parseMoney,
@@ -87,6 +91,10 @@ console.log("\n── Balance checks ──────────────�
     page([row("01", -100, 900)], 1000, 900), page([row("02", -50, 850)], 900, 850),
   ]).openingBalance, 1000);
   check("no opening/closing, balances still checked", verifyStatement([page([row("01", -100, 900), row("02", 50, 950)])]).status, "VERIFIED");
+  check("no closing balance printed: the last row's is used", verifyStatement([page([row("01", -100, 900), row("02", 50, 950)])]).closingBalance, 950);
+  check("...also when the newest is first", verifyStatement([page([row("02", 50, 950), row("01", -100, 900)])]).closingBalance, 950);
+  check("...but not when it isn't printed either", verifyStatement([page([row("01", -100, 900), row("02", 50, null)])]).closingBalance, null);
+  check("a printed closing balance is kept", verifyStatement([page([row("01", -100, 900)], 1000, 800)]).closingBalance, 800);
   check("unreadable page is never silent", verifyStatement([page([row("01", -100, 900)], 1000), page([], null, null, { unreadable: true })]).status, "FAILED");
 }
 
@@ -147,6 +155,10 @@ console.log("\n── Axis parser through the same checks ──────\n")
   check("page footer doesn't swallow the last row", footer.transactions.map((t) => [t.description, t.balance]), [["UPI/P2M/1/CAFE /UPI/YES BANK", 900]]);
 }
 
+/** Only the ICICI parser opens the file. */
+const runStaticParsers = (texts: string[], disabledIds: string[] = [], path = "not-needed.pdf") =>
+  runParsers(texts, { path }, disabledIds);
+
 // Made-up rows in the layout of a real HDFC statement.
 const HDFC_COLUMNS = "Date Narration Chq./Ref.No. Value Dt Withdrawal Amt. Deposit Amt. Closing Balance";
 const HDFC_FOOTER = "Page No .: 1\nMR TEST USER\nStatement of account\tFrom : 01/11/2026 To : 30/11/2026\nHDFC BANK LIMITED\n*Closing balance includes funds earmarked for hold";
@@ -176,28 +188,90 @@ const axisPages = [
 
 console.log("\n── HDFC parser ──────────────────────────────\n");
 {
-  const { parserId, pages } = runStaticParsers(hdfcPages());
+  const { parserId, pages } = await runStaticParsers(hdfcPages());
   const result = verifyStatement(pages.filter((p) => p !== null));
   check("read and verified", [parserId, result.status], ["hdfc_statement_parser_v1", "VERIFIED"]);
   check("dates", result.rows.map((r) => r.date), ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"]);
   check("types, also at the top of a page", result.rows.map((r) => r.type), ["DEBIT", "DEBIT", "CREDIT", "DEBIT"]);
   check("names", result.rows.map((r) => r.description_human_readable), ["Nimbus, Ai Powered Ide", "Cafe One", "Acme Corp", "City Store"]);
   check("wrapped narration is joined, footer left out", result.rows[1]?.description, "UPI-CAFE ONE-CAFE@OKAXIS-UTIB0000001-123456789012-AXIS BANK 0000123456789012");
-  check("wrong totals: not used", runStaticParsers(hdfcPages("1,300.00")).parserId, null);
-  check("missing row: not used", runStaticParsers(hdfcPages().map((p) => p.replace(/^02\/11.*\n.*\n/m, ""))).parserId, null);
-  check("no summary: not used", runStaticParsers(hdfcPages().slice(0, 1)).parserId, null);
+  check("wrong totals: not used", (await runStaticParsers(hdfcPages("1,300.00"))).parserId, null);
+  check("missing row: not used", (await runStaticParsers(hdfcPages().map((p) => p.replace(/^02\/11.*\n.*\n/m, "")))).parserId, null);
+  check("no summary: not used", (await runStaticParsers(hdfcPages().slice(0, 1))).parserId, null);
 }
+
+// Made-up rows in the layout of a real ICICI statement.
+const ICICI_COLUMNS = "S No. Transaction\nDate Cheque Number Transaction Remarks Withdrawal\nAmount (INR)\nDeposit\nAmount (INR)\nBalance\n(INR)";
+const ICICI_FOOTER = "Never share your OTP\nwww.icici.bank.in Dial your Bank";
+const iciciPages = [
+  [
+    "1", ICICI_COLUMNS,
+    "1 01.11.2026 VISA trxn", "VPS/CITY STORE /20261101000000/0 200.00 1000.00",
+    "2 02.11.2026 600000000001", "UPI/600000000001/UPI/some.shop@ok/Axis", "Bank Ltd.", "50.00 1050.00",
+    "3 03.11.2026 Salary trxn", "SAL/Salary Oct 2026 5000.00 6050.00",
+    "TEST USER, 5-82/1, Some Street - 500001",
+    "Statement of Transactions in Account no. 000000000000 in INR for the period November 1, 2026 - November 30, 2026",
+    ICICI_FOOTER,
+  ].join("\n"),
+  [
+    "2", ICICI_COLUMNS,
+    "4 04.11.2026 Mr Landlord", "MMT/IMPS/600000000002/rent/Mr", "Landlord/SBIN0000001", "6000.00 50.00",
+    "5 05.11.2026 Credit trxn", "000000000000:Int.Pd:30-06-2026 to 28-09-2026 7.00 57.00",
+    "Legends for transactions in your Account Statement", ICICI_FOOTER,
+  ].join("\n"),
+];
+const tempDir = mkdtempSync(join(tmpdir(), "icici-test-"));
+/** A page with the first amount under "Withdrawal" (x 430) or "Deposit" (x 495). */
+const iciciPdf = async (amountX: number) => {
+  const pdf = await PDFDocument.create();
+  const pdfPage = pdf.addPage();
+  const draw = (text: string, x: number, y: number) => pdfPage.drawText(text, { x, y, size: 8 });
+  draw("Withdrawal", 399, 619);
+  draw("Deposit", 474, 619);
+  draw("Balance", 532, 619);
+  draw("200.00", amountX, 589);
+  draw("1000.00", 540, 589);
+  const path = join(tempDir, `${amountX}.pdf`);
+  writeFileSync(path, await pdf.save());
+  return path;
+};
+
+console.log("\n── ICICI parser ─────────────────────────────\n");
+{
+  const withdrawal = await iciciPdf(430);
+  const { parserId, pages } = await runStaticParsers(iciciPages, [], withdrawal);
+  const result = verifyStatement(pages.filter((p) => p !== null));
+  check("read and verified", [parserId, result.status], ["icici_statement_parser_v1", "VERIFIED"]);
+  check("dates", result.rows.map((r) => r.date.slice(-2)), ["01", "02", "03", "04", "05"]);
+  check("types", result.rows.map((r) => r.type), ["DEBIT", "CREDIT", "CREDIT", "DEBIT", "CREDIT"]);
+  check("names", result.rows.map((r) => r.description_human_readable), ["City Store", "some.shop", "Salary Oct 2026", "Mr Landlord", "Interest Paid"]);
+  check("wrapped remarks are joined, footer left out", result.rows[3]?.description, "MMT/IMPS/600000000002/rent/Mr Landlord/SBIN0000001");
+  check("labels that say nothing are left out", result.rows[0]?.description, "VPS/CITY STORE /20261101000000/0");
+  check("first row a withdrawal: opening balance", [result.openingBalance, result.closingBalance], [1200, 57]);
+
+  const deposit = await runStaticParsers(iciciPages, [], await iciciPdf(495));
+  check("first row a deposit", [deposit.pages[0]?.opening_balance, deposit.pages[0]?.transactions[0]?.type], [800, "CREDIT"]);
+
+  const edited = async (from: RegExp | string, to: string) =>
+    (await runStaticParsers(iciciPages.map((p) => p.replace(from, to)), [], withdrawal)).parserId;
+  check("missing row: not used", await edited(/^2 02\.11[\s\S]*?1050\.00\n/m, ""), null);
+  check("missing last row: not used", await edited("5 05.11.2026", "05.11.2026"), null);
+  check("row without amounts: not used", await edited("7.00 57.00", ""), null);
+  check("wrong amount: not used", await edited("50.00 1050.00", "51.00 1050.00"), null);
+  check("columns not found: not used", (await runStaticParsers(iciciPages)).parserId, null);
+}
+rmSync(tempDir, { recursive: true });
 
 console.log("\n── Choosing a parser ────────────────────────\n");
 {
   check("ids are unique", new Set(STATEMENT_PARSERS.map((p) => p.id)).size, STATEMENT_PARSERS.length);
   check("HDFC statement mentioning Axis also looks like Axis", isAxisBankPage(hdfcPages()[0]!), true);
-  check("...but is read as HDFC (see above); Axis mentioning HDFC is Axis", runStaticParsers(axisPages).parserId, "axis_statement_parser_v1");
-  check("unknown bank goes to the LLM", runStaticParsers(["SOME BANK\n01/11/26 X 1.00 2.00", "page 2"]), { parserId: null, pages: [null, null] });
-  check("Axis page that wasn't understood goes to the LLM", runStaticParsers([...axisPages, "02-11-2026 something new"]).pages.map((p) => p === null), [false, true]);
-  check("Axis statement without transactions", runStaticParsers(["AXIS BANK\nOPENING BALANCE 5.00\nCLOSING BALANCE 5.00"]).parserId, "axis_statement_parser_v1");
-  check("disabled parser is skipped", runStaticParsers(hdfcPages(), ["hdfc_statement_parser_v1"]).parserId, null);
-  check("...and the others still work", runStaticParsers(axisPages, ["hdfc_statement_parser_v1"]).parserId, "axis_statement_parser_v1");
+  check("...but is read as HDFC (see above); Axis mentioning HDFC is Axis", (await runStaticParsers(axisPages)).parserId, "axis_statement_parser_v1");
+  check("unknown bank goes to the LLM", await runStaticParsers(["SOME BANK\n01/11/26 X 1.00 2.00", "page 2"]), { parserId: null, pages: [null, null] });
+  check("Axis page that wasn't understood goes to the LLM", (await runStaticParsers([...axisPages, "02-11-2026 something new"])).pages.map((p) => p === null), [false, true]);
+  check("Axis statement without transactions", (await runStaticParsers(["AXIS BANK\nOPENING BALANCE 5.00\nCLOSING BALANCE 5.00"])).parserId, "axis_statement_parser_v1");
+  check("disabled parser is skipped", (await runStaticParsers(hdfcPages(), ["hdfc_statement_parser_v1"])).parserId, null);
+  check("...and the others still work", (await runStaticParsers(axisPages, ["hdfc_statement_parser_v1"])).parserId, "axis_statement_parser_v1");
 }
 
 console.log("\n── Parser settings ──────────────────────────\n");
