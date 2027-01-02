@@ -91,6 +91,10 @@ console.log("\n── Balance checks ──────────────�
     page([row("01", -100, 900)], 1000, 900), page([row("02", -50, 850)], 900, 850),
   ]).openingBalance, 1000);
   check("no opening/closing, balances still checked", verifyStatement([page([row("01", -100, 900), row("02", 50, 950)])]).status, "VERIFIED");
+  check("no closing balance printed: the last row's is used", verifyStatement([page([row("01", -100, 900), row("02", 50, 950)])]).closingBalance, 950);
+  check("...also when the newest is first", verifyStatement([page([row("02", 50, 950), row("01", -100, 900)])]).closingBalance, 950);
+  check("...but not when it isn't printed either", verifyStatement([page([row("01", -100, 900), row("02", 50, null)])]).closingBalance, null);
+  check("a printed closing balance is kept", verifyStatement([page([row("01", -100, 900)], 1000, 800)]).closingBalance, 800);
   check("unreadable page is never silent", verifyStatement([page([row("01", -100, 900)], 1000), page([], null, null, { unreadable: true })]).status, "FAILED");
 }
 

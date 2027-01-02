@@ -315,7 +315,8 @@ export function verifyStatement(input: PageExtraction[]): VerificationResult {
     issues,
     rows,
     openingBalance: opening,
-    closingBalance: closing,
+    // Some banks print no closing balance; the balance after the last row is the same.
+    closingBalance: closing ?? rows.at(-1)?.balance ?? null,
   };
 }
 
