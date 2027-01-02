@@ -11,6 +11,7 @@
  */
 
 import { parseMoney, type ExtractedTransaction, type PageExtraction } from "../statementVerification.js";
+import { toTitleCase } from "./textHelpers.js";
 
 const DATE = String.raw`\d{2}\/\d{2}\/(?:\d{4}|\d{2})`;
 const MONEY = String.raw`-?[\d,]+\.\d{2}`;
@@ -28,14 +29,6 @@ const ROWS_END_RE = /^(Page No\b|STATEMENT SUMMARY|HDFC BANK L|\*Closing balance
 const NARRATION_WIDTH = 40;
 
 // ── Human-readable description rules ─────────────────────────────────────────
-
-function toTitleCase(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/(^|[\s(.&/-])([a-z])/g, (_, before: string, c: string) => before + c.toUpperCase())
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 /** "POS 400000XXXXXX1234 SHOP": what follows the masked card number. */
 const CARD = String.raw`\d{4,6}X+\d{4}`;

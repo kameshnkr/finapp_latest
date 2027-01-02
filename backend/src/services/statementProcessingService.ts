@@ -300,8 +300,11 @@ export async function processStatement(
       console.log(`[statement][job:${jobId}] LLM forced for account ${accountId} (FORCED_LLM_STATEMENT_PARSER_ACCOUNTS)`);
       pageTexts.forEach((_, i) => llmNeeded.push(i + 1));
     } else {
-      const { parserId, pages } = runStaticParsers(pageTexts, env.disabledStaticParserIds, (message) =>
-        console.log(`[statement][job:${jobId}] ${message}`)
+      const { parserId, pages } = await runStaticParsers(
+        pageTexts,
+        { path: filePath, password: pdfAccess.encrypted ? pdfAccess.password : undefined },
+        env.disabledStaticParserIds,
+        (message) => console.log(`[statement][job:${jobId}] ${message}`)
       );
       if (!parserId) console.log(`[statement][job:${jobId}] No static parser could read it → LLM only`);
       pages.forEach((page, i) => {
