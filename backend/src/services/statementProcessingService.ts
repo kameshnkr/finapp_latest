@@ -6,9 +6,9 @@ import type { Pool, PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import { env } from "../config/env.js";
 import * as jobRepo from "../repositories/statementJobRepository.js";
-import * as txRepo from "../repositories/transactionRepository.js";
 import type { StatementDraftItem } from "../repositories/transactionRepository.js";
 import type { Direction, JobStatus } from "../types/domain.js";
+import { checkAccountBalance } from "./accountBalanceCheck.js";
 import { callLlm, ACTIVE_PROVIDER } from "./llmService.js";
 import type { PdfAccess } from "./statementPdfAccessService.js";
 import { assignFingerprints, saveStatementRows, splitNewAndExisting } from "./statementDedupService.js";
@@ -524,40 +524,24 @@ export async function processStatement(
     let acctProjectedBalance: number | null = null;
 
     if (runAcctCheck) {
-      const accRow = await pool.query<{ total_balance: string }>(
-        `SELECT total_balance::text FROM accounts WHERE id = $1 AND user_id = $2`,
-        [accountId, userId]
-      );
-      const dbBalance = parseFloat(accRow.rows[0]?.total_balance ?? "0");
-
-      const existingNet = await txRepo.getNetStatementDrafts(pool, userId, accountId);
-
-      const newItemsNet = newItems.reduce((sum, item) => {
-        const amt = parseFloat(item.amount);
-        return sum + (item.direction === "credit" ? amt : -amt);
-      }, 0);
-
-      const projected = dbBalance + existingNet.net + newItemsNet;
-      // positive diff → statement CB > projected → need CREDIT to bring projected up
-      const diff = closingBalance! - projected;
-
-      acctDbBalance        = dbBalance;
-      acctProjectedBalance = parseFloat(projected.toFixed(2));
+      const check = await checkAccountBalance(userId, accountId, closingBalance!, newItems);
+      const { existingNet } = check;
+      acctDbBalance        = check.dbBalance;
+      acctProjectedBalance = check.projected;
+      acctDelta            = check.delta;
+      acctDummyType        = check.dummyType;
 
       console.log(
         `[statement][job:${jobId}] Account balance check:\n` +
-          `  db_balance        : ${dbBalance.toFixed(2)}\n` +
+          `  db_balance        : ${check.dbBalance.toFixed(2)}\n` +
           `  existing_stmt_net : ${existingNet.net.toFixed(2)} (credits=${existingNet.netCredits.toFixed(2)}, debits=${existingNet.netDebits.toFixed(2)})\n` +
-          `  new_items_net     : ${newItemsNet.toFixed(2)}\n` +
-          `  projected_balance : ${projected.toFixed(2)}\n` +
+          `  new_items_net     : ${check.newItemsNet.toFixed(2)}\n` +
+          `  projected_balance : ${check.projected.toFixed(2)}\n` +
           `  statement_closing : ${closingBalance!.toFixed(2)}\n` +
-          `  difference        : ${diff.toFixed(2)}\n` +
-          `  result            : ${Math.abs(diff) <= 1 ? "✅ PASS" : "⚠️  MISMATCH"}`
+          `  difference        : ${check.diff.toFixed(2)}\n` +
+          `  result            : ${acctDelta === null ? "✅ PASS" : "⚠️  MISMATCH"}`
       );
-
-      if (Math.abs(diff) > 1) {
-        acctDelta     = parseFloat(Math.abs(diff).toFixed(2));
-        acctDummyType = diff > 0 ? "CREDIT" : "DEBIT";
+      if (acctDelta !== null) {
         console.warn(
           `[statement][job:${jobId}] ⚠️  Account balance mismatch — acctDelta=${acctDelta}, dummyType=${acctDummyType}`
         );

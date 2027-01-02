@@ -44,6 +44,14 @@ class _Server {
   int uploads = 0, drafts = 0;
   final posts = <String>[];
 
+  /// The gap to the account's balance, for the review.
+  double? gap;
+  String gapType = 'CREDIT';
+  Map<String, dynamic>? confirmed;
+
+  /// An older backend doesn't send the account and the time.
+  bool sendsDetails = true;
+
   late final client = ApiClient(httpClient: MockClient((request) async {
     http.Response ok(Object body, [int code = 200]) => http.Response(jsonEncode(body), code);
     if (offline) throw http.ClientException('offline');
@@ -70,9 +78,18 @@ class _Server {
               'delta': 0, 'allowed_delta': 0, 'delta_status': 'OK', 'dummy_type': null, 'latest_date': '2026-12-31',
               'total_extracted': 5, 'duplicates_skipped': 0, 'pending_count': 5,
               'verification_status': 'UNVERIFIED', 'verification_messages': [],
+              if (sendsDetails) ...{
+                'account_id': 'Axis Account',
+                'uploaded_at': DateTime(2027, 1, 2, 17, 5).toUtc().toIso8601String(),
+              },
+              if (gap != null) ...{
+                'acct_delta': gap, 'acct_dummy_type': gapType, 'acct_db_balance': 0,
+                'acct_projected_balance': -16627, 'acct_closing_balance': 32862.74,
+              },
             },
         });
       case '/api/statements/confirm':
+        confirmed = jsonDecode(request.body) as Map<String, dynamic>;
         if (refuseConfirm != null) return ok({'error': refuseConfirm}, 409);
         status = 'COMPLETED';
         drafts = 5;
@@ -261,6 +278,114 @@ void main() {
     await a.tap('Confirm Import');
     expect(find.text('Try later'), findsOneWidget);
     expect(find.text('Confirm Import'), findsOneWidget);
+  });
+
+  uploadTest('reconciles the account balance unless it is skipped', (a) async {
+    server
+      ..job = 'j1'
+      ..status = 'AWAITING_CONFIRMATION'
+      ..gap = 49489.74
+      ..refuseConfirm = 'Try later'; // to confirm more than once
+    await a.open();
+    await a.tap('Review');
+    expect(find.text('Recommended'), findsOneWidget);
+    expect(find.text('Add a credit of ₹49,489.74 to match the balance.'), findsOneWidget);
+    for (final text in ['In-app projected balance', '-₹16,627', 'Balance gap', '₹49,489.74']) {
+      expect(find.text(text), findsOneWidget);
+    }
+
+    Future<void> tap(String text) async {
+      await a.tester.ensureVisible(find.text(text));
+      await a.wait();
+      await a.tap(text);
+    }
+
+    Future<bool> reconciles() async {
+      await tap('Confirm Import');
+      await a.wait(5); // the message goes away
+      return server.confirmed!['create_account_balance_dummy'] as bool;
+    }
+
+    const skipped = "Skipped. Balance won't match.";
+    expect(await reconciles(), isTrue);
+
+    // Closing the popup, or choosing to reconcile in it, changes nothing
+    await tap('Skip for now');
+    await a.tester.tapAt(const Offset(5, 5));
+    await a.wait();
+    expect(find.text('Skip reconciliation?'), findsNothing);
+    await tap('Skip for now');
+    await a.tap('Reconcile balance');
+    expect(find.text(skipped), findsNothing);
+    expect(await reconciles(), isTrue);
+
+    await tap('Skip for now');
+    final confirms = server.posts.length;
+    await a.tap('Skip, not my latest statement');
+    expect(find.text(skipped), findsOneWidget);
+    expect(server.posts.length, confirms); // nothing is imported yet
+    expect(await reconciles(), isFalse);
+
+    await tap('Create reconciliation');
+    expect(find.text(skipped), findsNothing);
+    expect(await reconciles(), isTrue);
+  });
+
+  uploadTest('says what is waiting for review', (a) async {
+    server
+      ..job = 'j1'
+      ..status = 'AWAITING_CONFIRMATION';
+    await a.open();
+    await a.tap('Review');
+    expect(find.text('Statement review pending'), findsOneWidget);
+    expect(find.text('Axis Account · Uploaded 2 Jan, 5:05 PM'), findsOneWidget);
+
+    await a.close();
+    server.sendsDetails = false;
+    await a.open();
+    await a.tap('Review');
+    expect(find.text('Statement review pending'), findsOneWidget);
+    expect(find.textContaining('Uploaded'), findsNothing);
+  });
+
+  uploadTest('says that it can be left once it takes 8 seconds', (a) async {
+    bool shown() => a.tester
+        .widget<AnimatedOpacity>(find.ancestor(of: find.text(_leave), matching: find.byType(AnimatedOpacity)))
+        .opacity == 1;
+    await a.open();
+    await a.upload(); // ends 1 second after the tap
+    expect(shown(), isFalse);
+    await a.wait(6);
+    expect(shown(), isFalse);
+    await a.wait(2);
+    expect(shown(), isTrue);
+
+    // At once when coming back to it, also after the app was closed
+    await a.tap('Drafts');
+    await a.tap('Add Draft');
+    expect(shown(), isTrue);
+    await a.close();
+    await a.open();
+    await a.openTab();
+    expect(shown(), isTrue);
+
+    // The next one starts from the beginning
+    await a.tap('Cancel upload');
+    server.status = 'PROCESSING';
+    await a.tap('Axis Account');
+    await a.tap('Pick PDF & Upload');
+    expect(shown(), isFalse);
+  });
+
+  uploadTest('a gap the other way needs a debit', (a) async {
+    server
+      ..job = 'j1'
+      ..status = 'AWAITING_CONFIRMATION'
+      ..gap = 500
+      ..gapType = 'DEBIT';
+    await a.open();
+    await a.tap('Review');
+    expect(find.text('Add a debit of ₹500 to match the balance.'), findsOneWidget);
   });
 
   uploadTest('a failure is shown until it was seen', (a) async {

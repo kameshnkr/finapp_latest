@@ -17,11 +17,17 @@ type Db = Pool | PoolClient;
 
 const PENDING = `status IN ('UPLOADING', 'PROCESSING', 'VALIDATING', 'SAVING', 'AWAITING_CONFIRMATION')`;
 
-/** An upload counts as cancelled this long after it started, whatever its status says. */
-const RECENT = `created_at > now() - interval '60 minutes'`;
+/**
+ * Not finished, failed, cancelled or expired yet. A review can wait for 48 hours
+ * after the upload. The other steps take minutes: without any progress for an
+ * hour the server was restarted meanwhile, and it must not block new uploads.
+ */
+const UNFINISHED = `(${PENDING} AND CASE WHEN status = 'AWAITING_CONFIRMATION'
+  THEN created_at > now() - interval '48 hours'
+  ELSE updated_at > now() - interval '60 minutes' END)`;
 
-/** Not finished, failed, cancelled or expired yet. */
-const UNFINISHED = `(${PENDING} AND ${RECENT})`;
+/** A result the user hasn't seen is still worth showing. */
+const JUST_ENDED = `(status IN ('COMPLETED', 'FAILED', 'REJECTED') AND created_at > now() - interval '60 minutes')`;
 
 export async function createJob(
   db: Db,
@@ -124,22 +130,22 @@ export async function getJob(
   userId: bigint
 ): Promise<(StatementJobRow & { expired: boolean }) | null> {
   const r = await db.query<StatementJobRow & { expired: boolean }>(
-    `SELECT *, (${PENDING} AND NOT ${RECENT}) AS expired
+    `SELECT *, (${PENDING} AND NOT ${UNFINISHED}) AS expired
      FROM statement_jobs WHERE id = $1 AND user_id = $2`,
     [id, userId]
   );
   return r.rows[0] ?? null;
 }
 
-/** The user's last upload, if it is recent and wasn't cancelled. */
+/** The unfinished upload, or else the last one if it has just ended and wasn't cancelled. */
 export async function getLatestJob(
   db: Db,
   userId: bigint
 ): Promise<Pick<StatementJobRow, "id" | "status"> | null> {
   const r = await db.query<Pick<StatementJobRow, "id" | "status">>(
     `SELECT id, status FROM statement_jobs
-     WHERE user_id = $1 AND ${RECENT}
-     ORDER BY created_at DESC LIMIT 1`,
+     WHERE user_id = $1 AND (${UNFINISHED} OR ${JUST_ENDED})
+     ORDER BY ${UNFINISHED} DESC, created_at DESC LIMIT 1`,
     [userId]
   );
   const job = r.rows[0];

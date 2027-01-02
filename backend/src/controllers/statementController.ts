@@ -11,6 +11,7 @@ import type {
   LegacyFingerprintUpgrade,
   StatementDraftItem,
 } from "../repositories/transactionRepository.js";
+import { checkAccountBalance } from "../services/accountBalanceCheck.js";
 import { assertTakesStatements } from "../services/accountTypeRules.js";
 import {
   ACCOUNT_RECONCILIATION_DESC,
@@ -116,6 +117,27 @@ async function createOnlyJob(jobId: string, userId: bigint, accountId: bigint): 
   }
 }
 
+/**
+ * The gap to the account's balance as it is now: a review can wait for two days,
+ * and the balance may change meanwhile. Not for statements that weren't checked,
+ * because they are not the latest one.
+ */
+async function currentAccountGap(job: jobRepo.StatementJobRow): Promise<{
+  delta: number | null;
+  dummyType: "CREDIT" | "DEBIT" | null;
+  dbBalance: number | null;
+  projected: number | null;
+}> {
+  const r = job.result as Record<string, unknown>;
+  const closing = r["acct_closing_balance"] as number | null | undefined;
+  if (closing == null || r["acct_projected_balance"] == null) {
+    return { delta: null, dummyType: null, dbBalance: null, projected: null };
+  }
+  return checkAccountBalance(
+    job.user_id, job.account_id, closing, r["pending_transactions"] as StatementDraftItem[]
+  );
+}
+
 /** How the app finds an upload again after it was left or closed. */
 export async function getLatest(req: AuthedRequest, res: Response): Promise<void> {
   const job = await jobRepo.getLatestJob(pool, req.userId);
@@ -150,9 +172,12 @@ export async function getStatus(
 
   if (job.status === "AWAITING_CONFIRMATION") {
     const r = job.result as Record<string, unknown>;
+    const gap = await currentAccountGap(job);
     res.json({
       status: "AWAITING_CONFIRMATION",
       confirmation_data: {
+        account_id: String(job.account_id),
+        uploaded_at: job.created_at,
         delta: r["delta"],
         allowed_delta: r["allowed_delta"],
         delta_status: r["delta_status"],
@@ -161,10 +186,10 @@ export async function getStatus(
         total_extracted: r["total_extracted"],
         duplicates_skipped: r["duplicates_skipped"],
         pending_count: (r["pending_transactions"] as unknown[])?.length ?? 0,
-        acct_delta: r["acct_delta"] ?? null,
-        acct_dummy_type: r["acct_dummy_type"] ?? null,
-        acct_db_balance: r["acct_db_balance"] ?? null,
-        acct_projected_balance: r["acct_projected_balance"] ?? null,
+        acct_delta: gap.delta,
+        acct_dummy_type: gap.dummyType,
+        acct_db_balance: gap.dbBalance,
+        acct_projected_balance: gap.projected,
         acct_closing_balance: r["acct_closing_balance"] ?? null,
         verification_status: r["verification_status"] ?? "VERIFIED",
         verification_messages: r["verification_messages"] ?? [],
@@ -211,8 +236,7 @@ export async function confirmStatement(
   const delta               = r["delta"] as number;
   const dummyType           = r["dummy_type"] as "CREDIT" | "DEBIT";
   const latestDate          = r["latest_date"] as string;
-  const acctDelta           = r["acct_delta"] as number | null;
-  const acctDummyType       = r["acct_dummy_type"] as "CREDIT" | "DEBIT" | null;
+  const { delta: acctDelta, dummyType: acctDummyType } = await currentAccountGap(job);
 
   const legacyUpgrades = (r["legacy_upgrades"] ?? []) as LegacyFingerprintUpgrade[];
 

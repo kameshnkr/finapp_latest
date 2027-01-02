@@ -445,7 +445,8 @@ class FinappApi {
     return StatementJobDto.fromUploadJson(j);
   }
 
-  /// null without one in the last 60 minutes, or when it was cancelled.
+  /// One that is still unfinished (a review waits for 48 hours), or else one that
+  /// ended within the last 60 minutes. null when it was cancelled.
   Future<LatestUpload?> fetchLatestUpload() async {
     final j = await _client.getJson('/api/statements/latest')
         as Map<String, dynamic>;
